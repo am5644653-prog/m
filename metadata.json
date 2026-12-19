@@ -1,0 +1,8 @@
+{
+  "name": "Remix Schutz Security OS",
+  "description": "النظام المتكامل لإدارة الأمن والحركة - مدرسة شودس الأمريكية (Schutz American School)",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

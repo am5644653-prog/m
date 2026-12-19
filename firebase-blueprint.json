@@ -1,0 +1,309 @@
+{
+  "entities": {
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Explicit admin UID grant managed by the bootstrapped admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "grantedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "grantedByUid", "createdAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Authorized Google account profile with RBAC role and assigned gate (contains PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "supervisor", "guard"] },
+        "gate": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "shift": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "gate", "shift", "phone", "active", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "CampusSettings": {
+      "title": "CampusSettings",
+      "description": "Global operational settings for Schutz American School security operations.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["schutz-alex"] },
+        "schoolNameAr": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "schoolNameEn": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "lateThreshold": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "workerOvertimeHours": { "type": "integer" },
+        "whatsappNumber": { "type": "string", "maxLength": 24 },
+        "emergencyPhone": { "type": "string", "maxLength": 24 },
+        "gates": { "type": "array", "description": "Up to 10 campus gates" },
+        "shifts": { "type": "array", "description": "Up to 6 shift labels" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "schoolNameAr", "schoolNameEn", "lateThreshold", "workerOvertimeHours", "whatsappNumber", "emergencyPhone", "gates", "shifts", "updatedByUid", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Daily staff and teacher attendance entry.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["schutz-alex"] },
+        "personName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "roleType": { "type": "string", "enum": ["teacher", "staff", "admin", "maintenance", "driver"] },
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "monthKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}$", "maxLength": 7 },
+        "checkInTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "checkOutTime": { "type": "string", "maxLength": 5 },
+        "isLate": { "type": "boolean" },
+        "lateMinutes": { "type": "integer" },
+        "gate": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "overtimeMinutes": { "type": "integer", "minimum": 0, "maximum": 1440 },
+        "overtimeReason": { "type": "string", "maxLength": 300 },
+        "earlyReason": { "type": "string", "maxLength": 300 },
+        "exitPermitTime": { "type": "string", "maxLength": 5 },
+        "exitReturnTime": { "type": "string", "maxLength": 5 },
+        "exitPermitReason": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["in", "out"] },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "personName", "department", "roleType", "dateKey", "monthKey", "checkInTime", "checkOutTime", "isLate", "lateMinutes", "gate", "notes", "status", "recordedByUid", "recordedByName", "createdAt", "updatedAt"]
+    },
+    "GatePermit": {
+      "title": "GatePermit",
+      "description": "Gate movement permit for contractors/workers, visitors, vehicles, or early exit permits.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["schutz-alex"] },
+        "category": { "type": "string", "enum": ["worker", "visitor", "vehicle", "exit_permit"] },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "companyOrRelation": { "type": "string", "maxLength": 120 },
+        "idNumber": { "type": "string", "maxLength": 40 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "vehiclePlate": { "type": "string", "maxLength": 40 },
+        "purpose": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "hostOrDepartment": { "type": "string", "maxLength": 120 },
+        "gate": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "monthKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}$", "maxLength": 7 },
+        "entryTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "exitTime": { "type": "string", "maxLength": 5 },
+        "expectedHours": { "type": "integer" },
+        "badgeNumber": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["inside", "exited", "cancelled"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "category", "fullName", "companyOrRelation", "idNumber", "phone", "vehiclePlate", "purpose", "hostOrDepartment", "gate", "dateKey", "monthKey", "entryTime", "exitTime", "expectedHours", "badgeNumber", "status", "notes", "recordedByUid", "recordedByName", "createdAt", "updatedAt"]
+    },
+    "SecurityKey": {
+      "title": "SecurityKey",
+      "description": "Campus room/facility key custody status.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["schutz-alex"] },
+        "keyCode": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "roomName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "building": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "totalCopies": { "type": "integer" },
+        "status": { "type": "string", "enum": ["available", "checked_out", "maintenance"] },
+        "currentHolder": { "type": "string", "maxLength": 120 },
+        "holderDepartment": { "type": "string", "maxLength": 80 },
+        "holderPhone": { "type": "string", "maxLength": 32 },
+        "checkedOutAt": { "type": "string", "maxLength": 40 },
+        "lastGate": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "keyCode", "roomName", "building", "totalCopies", "status", "currentHolder", "holderDepartment", "holderPhone", "checkedOutAt", "lastGate", "notes", "updatedByUid", "updatedAt"]
+    },
+    "KeyLog": {
+      "title": "KeyLog",
+      "description": "Immutable checkout and return audit record for a key.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["schutz-alex"] },
+        "keyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "keyCode": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "roomName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "action": { "type": "string", "enum": ["checkout", "return"] },
+        "holderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "holderDepartment": { "type": "string", "maxLength": 80 },
+        "gate": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "monthKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}$", "maxLength": 7 },
+        "timeStr": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "keyId", "keyCode", "roomName", "action", "holderName", "holderDepartment", "gate", "dateKey", "monthKey", "timeStr", "notes", "recordedByUid", "recordedByName", "createdAt"]
+    },
+    "PatrolRound": {
+      "title": "PatrolRound",
+      "description": "Scheduled campus security patrol checkpoint log.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["schutz-alex"] },
+        "checkpoint": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "zone": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "inspectorName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "gate": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "monthKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}$", "maxLength": 7 },
+        "timeStr": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "result": { "type": "string", "enum": ["normal", "issue", "resolved"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "checkpoint", "zone", "inspectorName", "gate", "dateKey", "monthKey", "timeStr", "result", "notes", "recordedByUid", "createdAt", "updatedAt"]
+    },
+    "TeamProfile": {
+      "title": "TeamProfile",
+      "description": "Operational security officer roster entry (no passwords stored).",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["schutz-alex"] },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-zA-Z0-9._-]+$" },
+        "roleLabel": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "gate": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "shift": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "fullName", "username", "roleLabel", "gate", "shift", "phone", "active", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "IncidentReport": {
+      "title": "IncidentReport",
+      "description": "Security incident or shift handover observation.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["schutz-alex"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+        "zone": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "monthKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}$", "maxLength": 7 },
+        "timeStr": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "description": { "type": "string", "minLength": 2, "maxLength": 800 },
+        "actionTaken": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "title", "severity", "zone", "dateKey", "monthKey", "timeStr", "description", "actionTaken", "status", "recordedByUid", "recordedByName", "createdAt", "updatedAt"]
+    },
+    "RosterPerson": {
+      "title": "RosterPerson",
+      "description": "Permanent fixed roster entry separating staff/teachers from workers.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["schutz-alex"] },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "group": { "type": "string", "enum": ["staff", "worker"] },
+        "roleType": { "type": "string", "enum": ["teacher", "staff", "admin", "maintenance", "driver"] },
+        "phone": { "type": "string", "maxLength": 32 },
+        "shift": { "type": "string", "maxLength": 100 },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "fullName", "department", "group", "roleType", "phone", "active", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "RegularVisitor": {
+      "title": "RegularVisitor",
+      "description": "Permanent daily visitor entry for quick one-click gate check-in/out.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["schutz-alex"] },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "role": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "purpose": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "fullName", "role", "purpose", "phone", "active", "createdByUid", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "AdminGrant" },
+      "description": "Explicit admin privileges assigned by the bootstrapped admin."
+    },
+    "/members/{uid}": {
+      "schema": { "$ref": "Member" },
+      "description": "Authorized Google accounts and assigned roles/gates."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "CampusSettings" },
+      "description": "School security settings document (campus)."
+    },
+    "/attendance/{recordId}": {
+      "schema": { "$ref": "AttendanceRecord" },
+      "description": "Daily staff and teacher attendance records."
+    },
+    "/permits/{permitId}": {
+      "schema": { "$ref": "GatePermit" },
+      "description": "Gate movement permits for workers, visitors, vehicles, and exit permits."
+    },
+    "/keys/{keyId}": {
+      "schema": { "$ref": "SecurityKey" },
+      "description": "Campus key inventory and live custody status."
+    },
+    "/key_logs/{logId}": {
+      "schema": { "$ref": "KeyLog" },
+      "description": "Immutable key checkout and return history."
+    },
+    "/patrols/{patrolId}": {
+      "schema": { "$ref": "PatrolRound" },
+      "description": "Security patrol and facility inspection rounds."
+    },
+    "/team_profiles/{profileId}": {
+      "schema": { "$ref": "TeamProfile" },
+      "description": "Shift officer roster profiles for gate assignment."
+    },
+    "/incidents/{incidentId}": {
+      "schema": { "$ref": "IncidentReport" },
+      "description": "Security incidents and shift handover logs."
+    },
+    "/roster/{rosterId}": {
+      "schema": { "$ref": "RosterPerson" },
+      "description": "Fixed attendance roster separating staff/teachers and workers."
+    },
+    "/regular_visitors/{visitorId}": {
+      "schema": { "$ref": "RegularVisitor" },
+      "description": "Permanent daily visitors for quick gate movement entry."
+    }
+  }
+}

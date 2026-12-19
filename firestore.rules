@@ -1,0 +1,585 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Global Hardened Primitives
+    // ------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && (
+          request.auth.token.email == 'am5644653@gmail.com'
+          || request.auth.token.email == 'ssherif@schutzschool.org.eg'
+          || request.auth.token.email.lower() == 'am5644653@gmail.com'
+          || request.auth.token.email.lower() == 'ssherif@schutzschool.org.eg'
+        );
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isAuthorizedMember() {
+      return isAdmin()
+        || (isSignedIn()
+          && exists(/databases/$(database)/documents/members/$(request.auth.uid))
+          && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.active == true);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidDateKey(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidMonthKey(val) {
+      return val is string && val.size() == 7 && val.matches('^\\d{4}-\\d{2}$');
+    }
+
+    function isValidTime(val) {
+      return val is string && val.size() == 5 && val.matches('^([01]\\d|2[0-3]):[0-5]\\d$');
+    }
+
+    function isOptionalTime(val) {
+      return val is string && (val.size() == 0 || (val.size() == 5 && val.matches('^([01]\\d|2[0-3]):[0-5]\\d$')));
+    }
+
+    function isValidOrg(data) {
+      return data.orgId == 'schutz-alex';
+    }
+
+    // ------------------------------------------------------------------
+    // Validation Blueprints
+    // ------------------------------------------------------------------
+    function isValidAdminGrant(data) {
+      return isValidId(data.uid)
+        && isValidString(data.email, 3, 180)
+        && isValidString(data.displayName, 1, 120)
+        && isValidId(data.grantedByUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return isValidId(data.uid)
+        && isValidString(data.email, 3, 180)
+        && isValidString(data.displayName, 1, 120)
+        && data.role in ['admin', 'supervisor', 'guard']
+        && isValidString(data.gate, 1, 100)
+        && isValidString(data.shift, 1, 100)
+        && isValidString(data.phone, 0, 32)
+        && data.active is bool
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCampusSettings(data) {
+      return isValidOrg(data)
+        && isValidString(data.schoolNameAr, 2, 120)
+        && isValidString(data.schoolNameEn, 2, 120)
+        && isValidTime(data.lateThreshold)
+        && data.workerOvertimeHours is int && data.workerOvertimeHours >= 1 && data.workerOvertimeHours <= 24
+        && isValidString(data.whatsappNumber, 0, 24)
+        && isValidString(data.emergencyPhone, 0, 24)
+        && data.gates is list && data.gates.size() >= 1 && data.gates.size() <= 10 && data.gates[0] is string
+        && data.shifts is list && data.shifts.size() >= 1 && data.shifts.size() <= 6 && data.shifts[0] is string
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttendance(data) {
+      return isValidOrg(data)
+        && isValidString(data.personName, 2, 120)
+        && isValidString(data.department, 1, 80)
+        && data.roleType in ['teacher', 'staff', 'admin', 'maintenance', 'driver']
+        && isValidDateKey(data.dateKey)
+        && isValidMonthKey(data.monthKey)
+        && isValidTime(data.checkInTime)
+        && isOptionalTime(data.checkOutTime)
+        && data.isLate is bool
+        && data.lateMinutes is int && data.lateMinutes >= 0 && data.lateMinutes <= 1440
+        && isValidString(data.gate, 1, 80)
+        && isValidString(data.notes, 0, 400)
+        && (!('overtimeMinutes' in data) || (data.overtimeMinutes is int && data.overtimeMinutes >= 0 && data.overtimeMinutes <= 1440))
+        && (!('overtimeReason' in data) || isValidString(data.overtimeReason, 0, 300))
+        && (!('earlyReason' in data) || isValidString(data.earlyReason, 0, 300))
+        && (!('exitPermitTime' in data) || isOptionalTime(data.exitPermitTime))
+        && (!('exitReturnTime' in data) || isOptionalTime(data.exitReturnTime))
+        && (!('exitPermitReason' in data) || isValidString(data.exitPermitReason, 0, 300))
+        && data.status in ['in', 'out']
+        && isValidId(data.recordedByUid)
+        && isValidString(data.recordedByName, 1, 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPermit(data) {
+      return isValidOrg(data)
+        && data.category in ['worker', 'visitor', 'vehicle', 'exit_permit']
+        && isValidString(data.fullName, 2, 120)
+        && isValidString(data.companyOrRelation, 0, 120)
+        && isValidString(data.idNumber, 0, 40)
+        && isValidString(data.phone, 0, 32)
+        && isValidString(data.vehiclePlate, 0, 40)
+        && isValidString(data.purpose, 1, 200)
+        && isValidString(data.hostOrDepartment, 0, 120)
+        && isValidString(data.gate, 1, 80)
+        && isValidDateKey(data.dateKey)
+        && isValidMonthKey(data.monthKey)
+        && isValidTime(data.entryTime)
+        && isOptionalTime(data.exitTime)
+        && data.expectedHours is int && data.expectedHours >= 1 && data.expectedHours <= 24
+        && isValidString(data.badgeNumber, 0, 30)
+        && data.status in ['inside', 'exited', 'cancelled']
+        && isValidString(data.notes, 0, 400)
+        && isValidId(data.recordedByUid)
+        && isValidString(data.recordedByName, 1, 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSecurityKey(data) {
+      return isValidOrg(data)
+        && isValidString(data.keyCode, 1, 32)
+        && isValidString(data.roomName, 1, 120)
+        && isValidString(data.building, 1, 80)
+        && data.totalCopies is int && data.totalCopies >= 1 && data.totalCopies <= 50
+        && data.status in ['available', 'checked_out', 'maintenance']
+        && isValidString(data.currentHolder, 0, 120)
+        && isValidString(data.holderDepartment, 0, 80)
+        && isValidString(data.holderPhone, 0, 32)
+        && isValidString(data.checkedOutAt, 0, 40)
+        && isValidString(data.lastGate, 0, 80)
+        && isValidString(data.notes, 0, 300)
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidKeyLog(data) {
+      return isValidOrg(data)
+        && isValidId(data.keyId)
+        && isValidString(data.keyCode, 1, 32)
+        && isValidString(data.roomName, 1, 120)
+        && data.action in ['checkout', 'return']
+        && isValidString(data.holderName, 1, 120)
+        && isValidString(data.holderDepartment, 0, 80)
+        && isValidString(data.gate, 1, 80)
+        && isValidDateKey(data.dateKey)
+        && isValidMonthKey(data.monthKey)
+        && isValidTime(data.timeStr)
+        && isValidString(data.notes, 0, 300)
+        && isValidId(data.recordedByUid)
+        && isValidString(data.recordedByName, 1, 120)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPatrol(data) {
+      return isValidOrg(data)
+        && isValidString(data.checkpoint, 2, 120)
+        && isValidString(data.zone, 1, 80)
+        && isValidString(data.inspectorName, 2, 120)
+        && isValidString(data.gate, 1, 80)
+        && isValidDateKey(data.dateKey)
+        && isValidMonthKey(data.monthKey)
+        && isValidTime(data.timeStr)
+        && data.result in ['normal', 'issue', 'resolved']
+        && isValidString(data.notes, 0, 400)
+        && isValidId(data.recordedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeamProfile(data) {
+      return isValidOrg(data)
+        && isValidString(data.fullName, 2, 120)
+        && isValidString(data.username, 1, 40) && data.username.matches('^[a-zA-Z0-9._-]+$')
+        && isValidString(data.roleLabel, 2, 80)
+        && isValidString(data.gate, 1, 100)
+        && isValidString(data.shift, 1, 100)
+        && isValidString(data.phone, 0, 32)
+        && data.active is bool
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIncident(data) {
+      return isValidOrg(data)
+        && isValidString(data.title, 2, 140)
+        && data.severity in ['low', 'medium', 'high']
+        && isValidString(data.zone, 1, 80)
+        && isValidDateKey(data.dateKey)
+        && isValidMonthKey(data.monthKey)
+        && isValidTime(data.timeStr)
+        && isValidString(data.description, 2, 800)
+        && isValidString(data.actionTaken, 0, 500)
+        && data.status in ['open', 'resolved']
+        && isValidId(data.recordedByUid)
+        && isValidString(data.recordedByName, 1, 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRosterPerson(data) {
+      return isValidOrg(data)
+        && isValidString(data.fullName, 2, 120)
+        && isValidString(data.department, 1, 80)
+        && data.group in ['staff', 'worker']
+        && data.roleType in ['teacher', 'staff', 'admin', 'maintenance', 'driver']
+        && isValidString(data.phone, 0, 32)
+        && (!('shift' in data) || isValidString(data.shift, 0, 100))
+        && data.active is bool
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRegularVisitor(data) {
+      return isValidOrg(data)
+        && isValidString(data.fullName, 2, 120)
+        && isValidString(data.role, 1, 80)
+        && isValidString(data.purpose, 0, 200)
+        && isValidString(data.phone, 0, 32)
+        && data.active is bool
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // 1. Admin Grants (Admin only)
+    // ------------------------------------------------------------------
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (uid == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(uid)
+        && incoming().keys().hasAll(['uid', 'email', 'displayName', 'grantedByUid', 'createdAt'])
+        && incoming().keys().hasOnly(['uid', 'email', 'displayName', 'grantedByUid', 'createdAt'])
+        && isValidAdminGrant(incoming())
+        && incoming().uid == uid
+        && incoming().grantedByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isBootstrappedAdmin() && isValidId(uid);
+    }
+
+    // ------------------------------------------------------------------
+    // 2. Members (PII isolated: owner or admin read; admin write)
+    // ------------------------------------------------------------------
+    match /members/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (uid == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(uid)
+        && incoming().keys().hasAll(['uid', 'email', 'displayName', 'role', 'gate', 'shift', 'phone', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'email', 'displayName', 'role', 'gate', 'shift', 'phone', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidMember(incoming())
+        && incoming().uid == uid
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(uid)
+        && isValidMember(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'role', 'gate', 'shift', 'phone', 'active', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // ------------------------------------------------------------------
+    // 3. Campus Settings (authorized read; admin write)
+    // ------------------------------------------------------------------
+    match /settings/{settingId} {
+      allow get: if isAuthorizedMember() && isValidId(settingId);
+      allow list: if false;
+      allow create: if isAdmin()
+        && settingId == 'campus'
+        && incoming().keys().hasAll(['orgId', 'schoolNameAr', 'schoolNameEn', 'lateThreshold', 'workerOvertimeHours', 'whatsappNumber', 'emergencyPhone', 'gates', 'shifts', 'updatedByUid', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'schoolNameAr', 'schoolNameEn', 'lateThreshold', 'workerOvertimeHours', 'whatsappNumber', 'emergencyPhone', 'gates', 'shifts', 'updatedByUid', 'updatedAt'])
+        && isValidCampusSettings(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && settingId == 'campus'
+        && isValidCampusSettings(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['schoolNameAr', 'schoolNameEn', 'lateThreshold', 'workerOvertimeHours', 'whatsappNumber', 'emergencyPhone', 'gates', 'shifts', 'updatedByUid', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // 4. Attendance Records
+    // ------------------------------------------------------------------
+    match /attendance/{recordId} {
+      allow get: if isAuthorizedMember() && isValidId(recordId);
+      allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
+      allow create: if isAuthorizedMember()
+        && isValidId(recordId)
+        && incoming().keys().hasAll(['orgId', 'personName', 'department', 'roleType', 'dateKey', 'monthKey', 'checkInTime', 'checkOutTime', 'isLate', 'lateMinutes', 'gate', 'notes', 'status', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'personName', 'department', 'roleType', 'dateKey', 'monthKey', 'checkInTime', 'checkOutTime', 'isLate', 'lateMinutes', 'gate', 'notes', 'overtimeMinutes', 'overtimeReason', 'earlyReason', 'exitPermitTime', 'exitReturnTime', 'exitPermitReason', 'status', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && isValidAttendance(incoming())
+        && incoming().recordedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAuthorizedMember()
+        && isValidId(recordId)
+        && isValidAttendance(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().recordedByUid == existing().recordedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().status == 'in'
+            && incoming().status == 'out'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['checkOutTime', 'status', 'notes', 'overtimeMinutes', 'overtimeReason', 'earlyReason', 'exitPermitTime', 'exitReturnTime', 'exitPermitReason', 'updatedAt'])
+          )
+          || incoming().diff(existing()).affectedKeys().hasOnly(['overtimeMinutes', 'overtimeReason', 'earlyReason', 'exitPermitTime', 'exitReturnTime', 'exitPermitReason', 'updatedAt'])
+        );
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+
+    // ------------------------------------------------------------------
+    // 5. Gate Permits (Workers, Visitors, Vehicles, Exit Permits)
+    // ------------------------------------------------------------------
+    match /permits/{permitId} {
+      allow get: if isAuthorizedMember() && isValidId(permitId);
+      allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
+      allow create: if isAuthorizedMember()
+        && isValidId(permitId)
+        && incoming().keys().hasAll(['orgId', 'category', 'fullName', 'companyOrRelation', 'idNumber', 'phone', 'vehiclePlate', 'purpose', 'hostOrDepartment', 'gate', 'dateKey', 'monthKey', 'entryTime', 'exitTime', 'expectedHours', 'badgeNumber', 'status', 'notes', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'category', 'fullName', 'companyOrRelation', 'idNumber', 'phone', 'vehiclePlate', 'purpose', 'hostOrDepartment', 'gate', 'dateKey', 'monthKey', 'entryTime', 'exitTime', 'expectedHours', 'badgeNumber', 'status', 'notes', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && isValidPermit(incoming())
+        && incoming().recordedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAuthorizedMember()
+        && isValidId(permitId)
+        && isValidPermit(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().recordedByUid == existing().recordedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().status == 'inside'
+            && incoming().status in ['exited', 'cancelled']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['exitTime', 'status', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(permitId);
+    }
+
+    // ------------------------------------------------------------------
+    // 6. Security Keys Inventory
+    // ------------------------------------------------------------------
+    match /keys/{keyId} {
+      allow get: if isAuthorizedMember() && isValidId(keyId);
+      allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
+      allow create: if isAuthorizedMember()
+        && isValidId(keyId)
+        && incoming().keys().hasAll(['orgId', 'keyCode', 'roomName', 'building', 'totalCopies', 'status', 'currentHolder', 'holderDepartment', 'holderPhone', 'checkedOutAt', 'lastGate', 'notes', 'updatedByUid', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'keyCode', 'roomName', 'building', 'totalCopies', 'status', 'currentHolder', 'holderDepartment', 'holderPhone', 'checkedOutAt', 'lastGate', 'notes', 'updatedByUid', 'updatedAt'])
+        && isValidSecurityKey(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isAuthorizedMember()
+        && isValidId(keyId)
+        && isValidSecurityKey(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'currentHolder', 'holderDepartment', 'holderPhone', 'checkedOutAt', 'lastGate', 'notes', 'updatedByUid', 'updatedAt'])
+        );
+      allow delete: if isAdmin() && isValidId(keyId);
+    }
+
+    // ------------------------------------------------------------------
+    // 7. Immutable Key Logs (Append-Only Audit Trail)
+    // ------------------------------------------------------------------
+    match /key_logs/{logId} {
+      allow get: if isAuthorizedMember() && isValidId(logId);
+      allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
+      allow create: if isAuthorizedMember()
+        && isValidId(logId)
+        && incoming().keys().hasAll(['orgId', 'keyId', 'keyCode', 'roomName', 'action', 'holderName', 'holderDepartment', 'gate', 'dateKey', 'monthKey', 'timeStr', 'notes', 'recordedByUid', 'recordedByName', 'createdAt'])
+        && incoming().keys().hasOnly(['orgId', 'keyId', 'keyCode', 'roomName', 'action', 'holderName', 'holderDepartment', 'gate', 'dateKey', 'monthKey', 'timeStr', 'notes', 'recordedByUid', 'recordedByName', 'createdAt'])
+        && isValidKeyLog(incoming())
+        && incoming().recordedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/keys/$(incoming().keyId));
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(logId);
+    }
+
+    // ------------------------------------------------------------------
+    // 8. Patrol Rounds
+    // ------------------------------------------------------------------
+    match /patrols/{patrolId} {
+      allow get: if isAuthorizedMember() && isValidId(patrolId);
+      allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
+      allow create: if isAuthorizedMember()
+        && isValidId(patrolId)
+        && incoming().keys().hasAll(['orgId', 'checkpoint', 'zone', 'inspectorName', 'gate', 'dateKey', 'monthKey', 'timeStr', 'result', 'notes', 'recordedByUid', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'checkpoint', 'zone', 'inspectorName', 'gate', 'dateKey', 'monthKey', 'timeStr', 'result', 'notes', 'recordedByUid', 'createdAt', 'updatedAt'])
+        && isValidPatrol(incoming())
+        && incoming().recordedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAuthorizedMember()
+        && isValidId(patrolId)
+        && isValidPatrol(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().recordedByUid == existing().recordedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly(['result', 'notes', 'updatedAt'])
+        );
+      allow delete: if isAdmin() && isValidId(patrolId);
+    }
+
+    // ------------------------------------------------------------------
+    // 9. Operational Team Profiles (Admin managed, authorized read)
+    // ------------------------------------------------------------------
+    match /team_profiles/{profileId} {
+      allow get: if isAuthorizedMember() && isValidId(profileId);
+      allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
+      allow create: if isAdmin()
+        && isValidId(profileId)
+        && incoming().keys().hasAll(['orgId', 'fullName', 'username', 'roleLabel', 'gate', 'shift', 'phone', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'fullName', 'username', 'roleLabel', 'gate', 'shift', 'phone', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidTeamProfile(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(profileId)
+        && isValidTeamProfile(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'username', 'roleLabel', 'gate', 'shift', 'phone', 'active', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(profileId);
+    }
+
+    // ------------------------------------------------------------------
+    // 10. Incident Reports & Shift Handovers
+    // ------------------------------------------------------------------
+    match /incidents/{incidentId} {
+      allow get: if isAuthorizedMember() && isValidId(incidentId);
+      allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
+      allow create: if isAuthorizedMember()
+        && isValidId(incidentId)
+        && incoming().keys().hasAll(['orgId', 'title', 'severity', 'zone', 'dateKey', 'monthKey', 'timeStr', 'description', 'actionTaken', 'status', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'title', 'severity', 'zone', 'dateKey', 'monthKey', 'timeStr', 'description', 'actionTaken', 'status', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && isValidIncident(incoming())
+        && incoming().recordedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAuthorizedMember()
+        && isValidId(incidentId)
+        && isValidIncident(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().recordedByUid == existing().recordedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().status == 'open'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['actionTaken', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(incidentId);
+    }
+
+    // ------------------------------------------------------------------
+    // 11. Fixed Attendance Roster (Staff & Teachers vs Workers)
+    // ------------------------------------------------------------------
+    match /roster/{rosterId} {
+      allow get: if isAuthorizedMember() && isValidId(rosterId);
+      allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
+      allow create: if isAuthorizedMember()
+        && isValidId(rosterId)
+        && incoming().keys().hasAll(['orgId', 'fullName', 'department', 'group', 'roleType', 'phone', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'fullName', 'department', 'group', 'roleType', 'phone', 'shift', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidRosterPerson(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(rosterId)
+        && isValidRosterPerson(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'department', 'group', 'roleType', 'phone', 'shift', 'active', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(rosterId);
+    }
+
+    // ------------------------------------------------------------------
+    // 12. Permanent Daily Visitors (Quick Gate Movement)
+    // ------------------------------------------------------------------
+    match /regular_visitors/{visitorId} {
+      allow get: if isAuthorizedMember() && isValidId(visitorId);
+      allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
+      allow create: if isAuthorizedMember()
+        && isValidId(visitorId)
+        && incoming().keys().hasAll(['orgId', 'fullName', 'role', 'purpose', 'phone', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'fullName', 'role', 'purpose', 'phone', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidRegularVisitor(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(visitorId)
+        && isValidRegularVisitor(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'role', 'purpose', 'phone', 'active', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(visitorId);
+    }
+  }
+}
