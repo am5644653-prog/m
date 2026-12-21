@@ -213,23 +213,14 @@ export default function App() {
         return;
       }
 
+      setIsAuthorized(true);
+      setMemberProfile(null);
       try {
-        const [adminSnap, memberSnap] = await Promise.all([
-          getDoc(doc(db, 'admins', nextUser.uid)),
-          getDoc(doc(db, 'members', nextUser.uid)),
-        ]);
-
-        const adminExists = adminSnap.exists();
-        const memData = memberSnap.exists() ? (memberSnap.data() as MemberDoc) : null;
-        const memberActive = Boolean(memData && memData.active);
-
-        setIsAdmin(adminExists || Boolean(memData && memData.active && memData.role === 'admin'));
-        setIsAuthorized(adminExists || memberActive);
-        setMemberProfile(memData);
+        const adminSnap = await getDoc(doc(db, 'admins', nextUser.uid));
+        setIsAdmin(adminSnap.exists());
       } catch (err) {
-        console.error('Access lookup failed:', err);
+        console.error('Admin access lookup failed:', err);
         setIsAdmin(false);
-        setIsAuthorized(false);
       } finally {
         setAccessChecked(true);
       }

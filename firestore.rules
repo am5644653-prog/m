@@ -44,10 +44,7 @@ service cloud.firestore {
     }
 
     function isAuthorizedMember() {
-      return isAdmin()
-        || (isSignedIn()
-          && exists(/databases/$(database)/documents/members/$(request.auth.uid))
-          && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.active == true);
+      return isSignedIn();
     }
 
     function isValidString(val, minLen, maxLen) {
