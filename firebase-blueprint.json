@@ -105,6 +105,8 @@
         "badgeNumber": { "type": "string", "maxLength": 30 },
         "status": { "type": "string", "enum": ["inside", "exited", "cancelled"] },
         "notes": { "type": "string", "maxLength": 400 },
+        "idCardFrontUrl": { "type": "string", "maxLength": 300 },
+        "idCardBackUrl": { "type": "string", "maxLength": 300 },
         "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -204,7 +206,7 @@
       "properties": {
         "orgId": { "type": "string", "enum": ["schutz-alex"] },
         "title": { "type": "string", "minLength": 2, "maxLength": 140 },
-        "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+        "severity": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
         "zone": { "type": "string", "minLength": 1, "maxLength": 80 },
         "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
         "monthKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}$", "maxLength": 7 },
@@ -212,6 +214,10 @@
         "description": { "type": "string", "minLength": 2, "maxLength": 800 },
         "actionTaken": { "type": "string", "maxLength": 500 },
         "status": { "type": "string", "enum": ["open", "resolved"] },
+        "photoUrls": {
+          "type": "array",
+          "description": "Optional bounded list (max 5) of Google Drive links to incident photos."
+        },
         "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -254,6 +260,182 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["orgId", "fullName", "role", "purpose", "phone", "active", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "OfficialReport": {
+      "title": "OfficialReport",
+      "description": "Saved official security report or exit permit (warehouse receipt, personal exit permit, items exit, items receipt).",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["schutz-alex"] },
+        "reportType": { "type": "string", "enum": ["warehouse_receipt", "personal_exit_permit", "items_exit_report", "items_receipt_report"] },
+        "docNumber": { "type": "string", "maxLength": 40 },
+        "docDate": { "type": "string", "maxLength": 10 },
+        "docDay": { "type": "string", "maxLength": 30 },
+        "docTime": { "type": "string", "maxLength": 5 },
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "monthKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}$", "maxLength": 7 },
+        "officerName": { "type": "string", "maxLength": 120 },
+        "partyPrimary": { "type": "string", "maxLength": 120 },
+        "partySecondary": { "type": "string", "maxLength": 120 },
+        "partyTertiary": { "type": "string", "maxLength": 120 },
+        "detailPrimary": { "type": "string", "maxLength": 200 },
+        "detailSecondary": { "type": "string", "maxLength": 200 },
+        "detailTertiary": { "type": "string", "maxLength": 300 },
+        "notes": { "type": "string", "maxLength": 1200 },
+        "items": { "type": "array", "description": "Up to 40 line items" },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "reportType", "docNumber", "docDate", "docDay", "docTime", "dateKey", "monthKey", "officerName", "partyPrimary", "partySecondary", "partyTertiary", "detailPrimary", "detailSecondary", "detailTertiary", "notes", "items", "recordedByUid", "recordedByName", "createdAt", "updatedAt"]
+    },
+    "GateHandover": {
+      "title": "GateHandover",
+      "description": "Gate condition status and shift handover (delivery & receipt) log entry.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["schutz-alex"] },
+        "gate": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "shift": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "monthKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}$", "maxLength": 7 },
+        "timeStr": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "gateCondition": { "type": "string", "enum": ["normal", "warning", "issue"] },
+        "statusDetails": { "type": "string", "minLength": 2, "maxLength": 800 },
+        "handedOverBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "receivedBy": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "custodyItems": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["active", "ended"] },
+        "endDateKey": { "type": "string", "maxLength": 10 },
+        "endTime": { "type": "string", "maxLength": 5 },
+        "durationNote": { "type": "string", "maxLength": 400 },
+        "reportedIncidentId": { "type": "string", "maxLength": 128 },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "gate", "shift", "dateKey", "monthKey", "timeStr", "gateCondition", "statusDetails", "handedOverBy", "receivedBy", "custodyItems", "recordedByUid", "recordedByName", "createdAt", "updatedAt"]
+    },
+    "GateCustody": {
+      "title": "GateCustody",
+      "description": "Temporary custody item (cash, package, documents, tools) received during gate shift and handed over later.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["schutz-alex"] },
+        "custodyType": { "type": "string", "enum": ["money", "package", "documents", "tools", "other"] },
+        "description": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "gate": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "fromPerson": { "type": "string", "maxLength": 120 },
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "monthKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}$", "maxLength": 7 },
+        "receivedTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "status": { "type": "string", "enum": ["held", "handed_over"] },
+        "deliveredTo": { "type": "string", "maxLength": 120 },
+        "deliveredDateKey": { "type": "string", "maxLength": 10 },
+        "deliveredTime": { "type": "string", "maxLength": 5 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "deliveredNotes": { "type": "string", "maxLength": 300 },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "custodyType", "description", "gate", "fromPerson", "dateKey", "monthKey", "receivedTime", "status", "deliveredTo", "deliveredDateKey", "deliveredTime", "notes", "deliveredNotes", "recordedByUid", "recordedByName", "createdAt", "updatedAt"]
+    },
+    "ResidentRecord": {
+      "title": "ResidentRecord",
+      "description": "Authorized residents, staff, and parents registered with optional vehicle details and sticker numbers.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "const": "schutz-alex" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "residentType": { "type": "string", "enum": ["resident", "staff_vehicle", "parent", "other"] },
+        "unitOrDept": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "vehiclePlate": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "vehicleModel": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "vehicleColor": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "stickerNumber": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "fullName", "residentType", "unitOrDept", "phone", "vehiclePlate", "vehicleModel", "vehicleColor", "stickerNumber", "status", "notes", "recordedByUid", "recordedByName", "createdAt", "updatedAt"]
+    },
+    "ResidentLog": {
+      "title": "ResidentLog",
+      "description": "Resident daily exit and travel logs with return tracking.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "const": "schutz-alex" },
+        "residentName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "buildingApt": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "movementType": { "type": "string", "enum": ["exit", "travel"] },
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "monthKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}$" },
+        "exitTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "returnDateKey": { "type": "string", "maxLength": 10 },
+        "returnTime": { "type": "string", "maxLength": 5 },
+        "destination": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["out", "returned"] },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "residentName", "buildingApt", "movementType", "dateKey", "monthKey", "exitTime", "returnDateKey", "returnTime", "destination", "status", "notes", "recordedByUid", "recordedByName", "createdAt", "updatedAt"]
+    },
+    "SecurityShift": {
+      "title": "SecurityShift",
+      "description": "Company security and police service duty time log with start/end times and calculated duration.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "const": "schutz-alex" },
+        "unit": { "type": "string", "enum": ["company_security", "police_service"] },
+        "personName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "postOrGate": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "shiftLabel": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "monthKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}$", "maxLength": 7 },
+        "startTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "endDateKey": { "type": "string", "maxLength": 10 },
+        "endTime": { "type": "string", "maxLength": 5 },
+        "durationMinutes": { "type": "integer", "minimum": 0, "maximum": 2880 },
+        "status": { "type": "string", "enum": ["on_duty", "completed"] },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "unit", "personName", "postOrGate", "shiftLabel", "dateKey", "monthKey", "startTime", "endDateKey", "endTime", "durationMinutes", "status", "notes", "recordedByUid", "recordedByName", "createdAt", "updatedAt"]
+    },
+    "StudentRecord": {
+      "title": "StudentRecord",
+      "description": "Editable student profile override or newly added student record including authorized pickup drivers and photo URLs.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["schutz-alex"] },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "grade": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "photoUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "gate": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "gateTags": { "type": "array", "description": "Up to 4 tags from: main, gate2, bus, resident" },
+        "drivers": { "type": "array", "description": "Up to 10 authorized pickup drivers ({name, phone, photoUrl})" },
+        "notes": { "type": "array", "description": "Up to 10 short notes" },
+        "isCustom": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "name", "grade", "photoUrl", "gate", "gateTags", "drivers", "notes", "isCustom", "updatedByUid", "updatedByName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -304,6 +486,34 @@
     "/regular_visitors/{visitorId}": {
       "schema": { "$ref": "RegularVisitor" },
       "description": "Permanent daily visitors for quick gate movement entry."
+    },
+    "/official_reports/{reportId}": {
+      "schema": { "$ref": "OfficialReport" },
+      "description": "Saved official security reports and personal exit permits."
+    },
+    "/gate_handovers/{handoverId}": {
+      "schema": { "$ref": "GateHandover" },
+      "description": "Gate status conditions and shift handover (delivery & receipt) log."
+    },
+    "/gate_custodies/{custodyId}": {
+      "schema": { "$ref": "GateCustody" },
+      "description": "Temporary custody items (cash, packages, documents) received and handed over during gate shifts."
+    },
+    "/residents/{residentId}": {
+      "schema": { "$ref": "ResidentRecord" },
+      "description": "Authorized residents, staff, and parent vehicle registrations and gate stickers."
+    },
+    "/resident_logs/{logId}": {
+      "schema": { "$ref": "ResidentLog" },
+      "description": "Resident daily exits and travel logs with return tracking."
+    },
+    "/security_shifts/{shiftId}": {
+      "schema": { "$ref": "SecurityShift" },
+      "description": "Company security and police service duty time records."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "StudentRecord" },
+      "description": "Editable student profile overrides and custom students including photos and authorized pickup drivers."
     }
   }
 }

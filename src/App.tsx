@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  getRedirectResult,
+  GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
-  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -23,34 +22,76 @@ import {
 } from 'firebase/firestore';
 import {
   Archive,
+  ArrowLeftRight,
   Car,
+  CarFront,
   Clock,
+  FileSpreadsheet,
+  FileText,
+  GraduationCap,
+  HardHat,
+  History,
+  ClipboardCheck,
+  Home,
   KeyRound,
   LayoutDashboard,
   LogOut,
   Printer,
+  Radio,
   Settings,
+  ShieldCheck,
   UserCheck,
+  Users,
 } from 'lucide-react';
 import {
   auth,
+  clearDriveAccessToken,
   createSafeId,
   db,
+  getCachedDriveToken,
   googleProvider,
   handleFirestoreError,
   OperationType,
+  setDriveAccessToken,
   testConnection,
 } from './lib/firebase';
+import {
+  formatAttendanceRow,
+  formatGateCustodyRow,
+  formatGateHandoverRow,
+  formatIncidentRow,
+  formatKeyLogRow,
+  formatKeyRow,
+  formatOfficialReportRow,
+  formatPatrolRow,
+  formatPermitRow,
+  formatRegularVisitorRow,
+  formatResidentLogRow,
+  formatResidentRow,
+  formatRosterRow,
+  getAttendanceTabKey,
+  getRosterTabKey,
+  getSavedSpreadsheetUrl,
+  syncAllToGoogleSheets,
+  upsertSheetRowIfConnected,
+} from './lib/googleSheets';
 import { initializeCampusDefaults } from './lib/seedData';
 import { computeLateMinutes, getCairoParts } from './lib/time';
+import {
+  buildVehicleMissionReason,
+  findCheckedInPeopleForVehicleTrip,
+  namesMatchTolerant,
+} from './lib/smartLinks';
 import {
   BOOTSTRAPPED_ADMIN_EMAILS,
   clampInt,
   clampStr,
   CONTROL_ROOM_EMAIL,
   DEFAULT_SETTINGS,
+  isWorkerRoleType,
   ORG_ID,
   SECURITY_DIRECTOR_EMAIL,
+  STATION_GATE_LABELS,
   VALIDATION,
   type ActiveOperator,
   type AppTab,
@@ -58,18 +99,32 @@ import {
   type AttendanceRecord,
   type AttendanceRoleType,
   type CampusSettings,
+  type GateCondition,
+  type GateCustody,
+  type GateCustodyType,
+  type GateHandover,
   type GatePermit,
+  type GateSession,
   type IncidentReport,
   type IncidentSeverity,
   type KeyLog,
   type MemberDoc,
   type MemberRole,
+  type OfficialReport,
+  type OfficialReportItem,
+  type OfficialReportType,
   type PatrolResult,
   type PatrolRound,
   type PermitCategory,
   type RegularVisitor,
+  type ResidentLog,
+  type ResidentRecord,
+  type ResidentStatus,
   type RosterPerson,
   type SecurityKey,
+  type SecurityShift,
+  type StationId,
+  type StudentOverrideDoc,
   type TeamProfile,
   type ToastMessage,
 } from './types';
@@ -78,11 +133,27 @@ import { LoginScreen } from './components/LoginScreen';
 import { ConfirmModal, ToastContainer, WhatsAppModal } from './components/FeedbackUI';
 import { DashboardTab } from './components/DashboardTab';
 import { AttendanceTab } from './components/AttendanceTab';
+import { SecurityServiceTab, type SecurityShiftPayload } from './components/SecurityServiceTab';
 import { PermitsGatesTab } from './components/PermitsGatesTab';
+import { VehiclesTab } from './components/VehiclesTab';
+import { ResidentsTab, type ResidentFormPayload } from './components/ResidentsTab';
+import { StudentsTab } from './components/StudentsTab';
+import type { ResidentMovementFormPayload } from './components/ResidentMovementView';
 import { KeysPatrolsTab } from './components/KeysPatrolsTab';
+import { GateHandoverTab } from './components/GateHandoverTab';
 import { FormsPrintTab } from './components/FormsPrintTab';
 import { ArchiveTab } from './components/ArchiveTab';
 import { AdminTab } from './components/AdminTab';
+import { GoogleSheetsModal } from './components/GoogleSheetsModal';
+import { uploadIdCardPhotosToDrive, uploadIncidentPhotosToDrive } from './lib/googleDrive';
+import {
+  LanguageToggle,
+  translateGateName,
+  translateRoleLabel,
+  useLang,
+} from './lib/i18n';
+import { buildActivityLogEntries } from './lib/activityLog';
+import { ActivityLogTab } from './components/ActivityLogTab';
 
 interface ConfirmState {
   open: boolean;
@@ -91,27 +162,8 @@ interface ConfirmState {
   onConfirm: () => Promise<void> | void;
 }
 
-function getAuthErrorMessage(code: string): string {
-  switch (code) {
-    case 'auth/unauthorized-domain':
-      return 'النطاق غير معتمد في إعدادات Firebase. أضف am5644653-prog.github.io إلى النطاقات المصرح بها.';
-    case 'auth/popup-blocked':
-    case 'auth/operation-not-supported-in-this-environment':
-      return 'المتصفح منع نافذة الدخول. اسمح بالنوافذ المنبثقة أو استخدم الانتقال المباشر إلى Google.';
-    case 'auth/invalid-api-key':
-      return 'مفتاح Firebase غير صحيح أو غير متاح لهذا النطاق.';
-    case 'auth/network-request-failed':
-      return 'تعذر الاتصال بخدمات Google. تحقق من الإنترنت أو DNS وحاول مرة أخرى.';
-    case 'auth/operation-not-allowed':
-      return 'تسجيل الدخول عبر Google غير مفعل في إعدادات Firebase Authentication.';
-    default:
-      return code
-        ? `تعذر إتمام تسجيل الدخول (${code}).`
-        : 'تعذر إتمام تسجيل الدخول بحساب Google.';
-  }
-}
-
 export default function App() {
+  const { isEn, tr } = useLang();
   const [connectionState, setConnectionState] = useState<'checking' | 'connected' | 'offline'>('checking');
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -123,7 +175,58 @@ export default function App() {
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [memberProfile, setMemberProfile] = useState<MemberDoc | null>(null);
 
-  const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
+  const [gateSession, setGateSession] = useState<GateSession | null>(() => {
+    try {
+      const raw = localStorage.getItem('schutz_gate_session');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<GateSession>;
+        if (
+          typeof parsed?.name === 'string' &&
+          parsed.name.trim().length >= 2 &&
+          (parsed.stationId === 'main_gate' ||
+            parsed.stationId === 'nursery_gate' ||
+            parsed.stationId === 'workers_gate' ||
+            parsed.stationId === 'garage_gate' ||
+            parsed.stationId === 'control_room')
+        ) {
+          return {
+            name: parsed.name.trim().slice(0, 100),
+            stationId: parsed.stationId,
+            enteredAt: typeof parsed.enteredAt === 'string' ? parsed.enteredAt : '',
+          };
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  });
+
+  const [activeTab, setActiveTab] = useState<AppTab>(() => {
+    if (gateSession && gateSession.stationId !== 'control_room') {
+      return 'attendance';
+    }
+    return 'dashboard';
+  });
+  const [activeStation, setActiveStation] = useState<StationId>(() => {
+    if (gateSession) return gateSession.stationId;
+    try {
+      const saved = localStorage.getItem('schutz_active_station');
+      if (
+        saved === 'main_gate' ||
+        saved === 'nursery_gate' ||
+        saved === 'workers_gate' ||
+        saved === 'garage_gate' ||
+        saved === 'control_room'
+      ) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'control_room';
+  });
+  const [lastTabByGroup, setLastTabByGroup] = useState<Record<string, AppTab>>({});
   const [cairoNow, setCairoNow] = useState(() => getCairoParts());
 
   // Firestore Collections State
@@ -137,10 +240,17 @@ export default function App() {
   const [keys, setKeys] = useState<SecurityKey[]>([]);
   const [keyLogs, setKeyLogs] = useState<KeyLog[]>([]);
   const [patrols, setPatrols] = useState<PatrolRound[]>([]);
+  const [handovers, setHandovers] = useState<GateHandover[]>([]);
+  const [gateCustodies, setGateCustodies] = useState<GateCustody[]>([]);
   const [incidents, setIncidents] = useState<IncidentReport[]>([]);
   const [teamProfiles, setTeamProfiles] = useState<TeamProfile[]>([]);
   const [roster, setRoster] = useState<RosterPerson[]>([]);
   const [regularVisitors, setRegularVisitors] = useState<RegularVisitor[]>([]);
+  const [residents, setResidents] = useState<ResidentRecord[]>([]);
+  const [residentLogs, setResidentLogs] = useState<ResidentLog[]>([]);
+  const [securityShifts, setSecurityShifts] = useState<SecurityShift[]>([]);
+  const [studentOverrides, setStudentOverrides] = useState<StudentOverrideDoc[]>([]);
+  const [officialReports, setOfficialReports] = useState<OfficialReport[]>([]);
   const [members, setMembers] = useState<MemberDoc[]>([]);
 
   // Active Shift Operator (for quick gate switching on shared tablets)
@@ -155,6 +265,14 @@ export default function App() {
     onConfirm: () => {},
   });
   const [waOpen, setWaOpen] = useState(false);
+  const [sheetsModalOpen, setSheetsModalOpen] = useState(false);
+  const [sheetsSyncing, setSheetsSyncing] = useState(false);
+  const [sheetUrl, setSheetUrl] = useState<string | null>(() => getSavedSpreadsheetUrl());
+  const [vehiclePrefill, setVehiclePrefill] = useState<{
+    fullName: string;
+    unitOrDept: string;
+    subTab?: 'traffic' | 'registry';
+  } | null>(null);
 
   const pushToast = useCallback((type: ToastMessage['type'], text: string) => {
     const id = createSafeId('toast');
@@ -176,14 +294,19 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, []);
 
-  // Startup Firestore connectivity validation
+  // Startup Firestore connectivity validation (with automatic recovery on reconnect)
   useEffect(() => {
     let active = true;
-    testConnection().then((ok) => {
-      if (active) setConnectionState(ok ? 'connected' : 'offline');
-    });
+    const runCheck = () => {
+      testConnection().then((ok) => {
+        if (active) setConnectionState(ok ? 'connected' : 'offline');
+      });
+    };
+    runCheck();
+    window.addEventListener('online', runCheck);
     return () => {
       active = false;
+      window.removeEventListener('online', runCheck);
     };
   }, []);
 
@@ -194,6 +317,7 @@ export default function App() {
       setAuthReady(true);
 
       if (!nextUser) {
+        clearDriveAccessToken();
         setIsAdmin(false);
         setIsAuthorized(false);
         setMemberProfile(null);
@@ -213,14 +337,32 @@ export default function App() {
         return;
       }
 
-      setIsAuthorized(true);
-      setMemberProfile(null);
-      try {
-        const adminSnap = await getDoc(doc(db, 'admins', nextUser.uid));
-        setIsAdmin(adminSnap.exists());
-      } catch (err) {
-        console.error('Admin access lookup failed:', err);
+      if (!verified) {
         setIsAdmin(false);
+        setIsAuthorized(false);
+        setMemberProfile(null);
+        setAccessChecked(true);
+        return;
+      }
+
+      try {
+        const [adminSnap, memberSnap] = await Promise.all([
+          getDoc(doc(db, 'admins', nextUser.uid)),
+          getDoc(doc(db, 'members', nextUser.uid)),
+        ]);
+
+        const adminExists = adminSnap.exists();
+        const memData = memberSnap.exists() ? (memberSnap.data() as MemberDoc) : null;
+        const explicitlyDisabled = Boolean(memData && memData.active === false);
+
+        setIsAdmin(adminExists || Boolean(memData && memData.active && memData.role === 'admin'));
+        setIsAuthorized(adminExists || !explicitlyDisabled);
+        setMemberProfile(memData);
+      } catch (err) {
+        console.error('Access lookup failed:', err);
+        setIsAdmin(false);
+        setIsAuthorized(true);
+        setMemberProfile(null);
       } finally {
         setAccessChecked(true);
       }
@@ -288,7 +430,7 @@ export default function App() {
     // Keys inventory
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'keys'), where('orgId', '==', ORG_ID), limit(100)),
+        query(collection(db, 'keys'), where('orgId', '==', ORG_ID), limit(300)),
         (snap) => {
           const rows = snap.docs
             .map((d) => ({ ...(d.data() as Omit<SecurityKey, 'id'>), id: d.id }))
@@ -324,6 +466,36 @@ export default function App() {
           setPatrols(rows);
         },
         (err) => handleFirestoreError(err, OperationType.LIST, 'patrols'),
+      ),
+    );
+
+    // Gate Status & Shift Handover Log
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'gate_handovers'), where('orgId', '==', ORG_ID), limit(120)),
+        (snap) => {
+          const rows = snap.docs
+            .map((d) => ({ ...(d.data() as Omit<GateHandover, 'id'>), id: d.id }))
+            .sort((a, b) => `${b.dateKey} ${b.timeStr}`.localeCompare(`${a.dateKey} ${a.timeStr}`));
+          setHandovers(rows);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'gate_handovers'),
+      ),
+    );
+
+    // Gate Shift Custody Log (Cash / Packages / Temporary Items)
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'gate_custodies'), where('orgId', '==', ORG_ID), limit(120)),
+        (snap) => {
+          const rows = snap.docs
+            .map((d) => ({ ...(d.data() as Omit<GateCustody, 'id'>), id: d.id }))
+            .sort((a, b) =>
+              `${b.dateKey} ${b.receivedTime}`.localeCompare(`${a.dateKey} ${a.receivedTime}`),
+            );
+          setGateCustodies(rows);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'gate_custodies'),
       ),
     );
 
@@ -392,6 +564,105 @@ export default function App() {
       ),
     );
 
+    // Residents & Registered Vehicles Directory
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'residents'), where('orgId', '==', ORG_ID), limit(300)),
+        (snap) => {
+          const rows = snap.docs
+            .map((d) => ({
+              ...(d.data() as Omit<ResidentRecord, 'id'>),
+              id: d.id,
+            }))
+            .sort((a, b) => {
+              const ta = a.createdAt?.toMillis?.() ?? 0;
+              const tb = b.createdAt?.toMillis?.() ?? 0;
+              return tb - ta;
+            });
+          setResidents(rows);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'residents'),
+      ),
+    );
+
+    // Resident Exit & Travel Logs
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'resident_logs'), where('orgId', '==', ORG_ID), limit(300)),
+        (snap) => {
+          const rows = snap.docs
+            .map((d) => ({
+              ...(d.data() as Omit<ResidentLog, 'id'>),
+              id: d.id,
+            }))
+            .sort((a, b) => {
+              const ta = a.createdAt?.toMillis?.() ?? 0;
+              const tb = b.createdAt?.toMillis?.() ?? 0;
+              return tb - ta;
+            });
+          setResidentLogs(rows);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'resident_logs'),
+      ),
+    );
+
+    // Company Security & Police Service Duty Shifts
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'security_shifts'), where('orgId', '==', ORG_ID), limit(300)),
+        (snap) => {
+          const rows = snap.docs
+            .map((d) => ({
+              ...(d.data() as Omit<SecurityShift, 'id'>),
+              id: d.id,
+            }))
+            .sort((a, b) => {
+              const ta = a.createdAt?.toMillis?.() ?? 0;
+              const tb = b.createdAt?.toMillis?.() ?? 0;
+              return tb - ta;
+            });
+          setSecurityShifts(rows);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'security_shifts'),
+      ),
+    );
+
+    // Editable Student Overrides & Custom Students
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'students'), where('orgId', '==', ORG_ID), limit(300)),
+        (snap) => {
+          const rows = snap.docs.map((d) => ({
+            ...(d.data() as Omit<StudentOverrideDoc, 'id'>),
+            id: d.id,
+          }));
+          setStudentOverrides(rows);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'students'),
+      ),
+    );
+
+    // Saved Official Reports & Exit Permits
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'official_reports'), where('orgId', '==', ORG_ID), limit(150)),
+        (snap) => {
+          const rows = snap.docs
+            .map((d) => ({
+              ...(d.data() as Omit<OfficialReport, 'id'>),
+              id: d.id,
+            }))
+            .sort((a, b) => {
+              const ta = a.updatedAt?.toMillis?.() ?? a.createdAt?.toMillis?.() ?? 0;
+              const tb = b.updatedAt?.toMillis?.() ?? b.createdAt?.toMillis?.() ?? 0;
+              return tb - ta;
+            });
+          setOfficialReports(rows);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'official_reports'),
+      ),
+    );
+
     // Admin-only members PII collection
     if (isAdmin) {
       unsubs.push(
@@ -410,15 +681,57 @@ export default function App() {
     };
   }, [authReady, uid, isAuthorized, isAdmin]);
 
-  // Determine Active Operator label
+  // Only Supervisor and Control Room (or Admins) may manually enter/edit times
+  const isControlRoom =
+    (user?.email?.toLowerCase() || '') === CONTROL_ROOM_EMAIL.toLowerCase();
+  const isSupervisor = Boolean(
+    memberProfile && memberProfile.active && memberProfile.role === 'supervisor',
+  );
+  const canEditTime = isAdmin || isControlRoom || isSupervisor;
+
+  const canAccessControlRoom = isAdmin || isControlRoom;
+
+  // If a non-admin session somehow points to control_room, clear it cleanly so they pick a gate
+  useEffect(() => {
+    if (!authReady || !accessChecked || !user || !isAuthorized) return;
+    if (gateSession?.stationId === 'control_room' && !canAccessControlRoom) {
+      setGateSession(null);
+      try {
+        localStorage.removeItem('schutz_gate_session');
+      } catch {
+        // ignore storage errors
+      }
+      setAuthError('غرفة التحكم مخصصة لحساب الإدارة فقط. من فضلك اختر إحدى البوابات الأربع للمتابعة.');
+    }
+  }, [authReady, accessChecked, user, isAuthorized, gateSession, canAccessControlRoom]);
+
+  // Determine Active Operator label (prefers the Name + Gate entered at login)
   const activeOperator: ActiveOperator = useMemo(() => {
-    const selected = teamProfiles.find((p) => p.id === selectedProfileId);
+    const selected =
+      gateSession?.stationId === 'control_room'
+        ? teamProfiles.find((p) => p.id === selectedProfileId)
+        : undefined;
     if (selected) {
       return {
         name: selected.fullName,
         roleLabel: selected.roleLabel,
         gate: selected.gate,
         shift: selected.shift,
+      };
+    }
+    if (gateSession) {
+      return {
+        name: gateSession.name,
+        roleLabel:
+          gateSession.stationId === 'control_room'
+            ? isAdmin
+              ? 'مدير الأمن'
+              : 'غرفة التحكم'
+            : isSupervisor
+              ? 'مشرف وردية'
+              : 'ضابط بوابة',
+        gate: STATION_GATE_LABELS[gateSession.stationId],
+        shift: memberProfile?.shift || settings.shifts[0] || 'الوردية الصباحية',
       };
     }
     if (memberProfile) {
@@ -457,42 +770,89 @@ export default function App() {
       gate: settings.gates[0] || 'البوابة الرئيسية',
       shift: settings.shifts[0] || 'الوردية الصباحية',
     };
-  }, [teamProfiles, selectedProfileId, memberProfile, user, isAdmin, settings]);
+  }, [gateSession, teamProfiles, selectedProfileId, memberProfile, user, isAdmin, isSupervisor, settings]);
+
+  const applyGateSession = (name: string, stationId: StationId) => {
+    const cleanName = name.trim().slice(0, 100);
+    const nextSession: GateSession = {
+      name: cleanName,
+      stationId,
+      enteredAt: new Date().toISOString(),
+    };
+    setGateSession(nextSession);
+    setActiveStation(stationId);
+    setActiveTab(stationId === 'control_room' ? 'dashboard' : 'attendance');
+    setSelectedProfileId('');
+    try {
+      localStorage.setItem('schutz_gate_session', JSON.stringify(nextSession));
+      localStorage.setItem('schutz_active_station', stationId);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   // Auth Actions
-  useEffect(() => {
-    getRedirectResult(auth).catch((err) => {
-      const code = err && typeof err === 'object' && 'code' in err ? String(err.code) : '';
-      if (code) {
-        setAuthError(getAuthErrorMessage(code));
-      }
-    });
-  }, []);
-
-  const handleGoogleSignIn = async () => {
+  const handleEnterGate = async (name: string, stationId: StationId) => {
     setAuthError(null);
-    setSigningIn(true);
-    try {
-      await signInWithPopup(auth, googleProvider);
-      pushToast('success', 'تم تسجيل الدخول بنجاح');
-    } catch (err) {
-      const code = err && typeof err === 'object' && 'code' in err ? String(err.code) : '';
-      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
-        await signInWithRedirect(auth, googleProvider);
+    const cleanName = name.trim().slice(0, 100);
+    if (cleanName.length < 2) {
+      setAuthError('من فضلك اكتب اسمك بالكامل.');
+      return;
+    }
+
+    if (user && isAuthorized) {
+      if (stationId === 'control_room' && !canAccessControlRoom) {
+        setAuthError('غرفة التحكم مخصصة لحساب الإدارة فقط. اختر إحدى البوابات الأربع.');
         return;
       }
-      if (code !== 'auth/popup-closed-by-user') {
-        setAuthError(getAuthErrorMessage(code));
+      applyGateSession(cleanName, stationId);
+      pushToast('success', `مرحباً ${cleanName} — تم فتح ${STATION_GATE_LABELS[stationId]}`);
+      return;
+    }
+
+    // Store pending Name + Gate so the user lands right inside their gate after Google sign-in
+    applyGateSession(cleanName, stationId);
+    setSigningIn(true);
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (credential?.accessToken) {
+        setDriveAccessToken(credential.accessToken);
+      }
+      pushToast('success', `تم الدخول باسم ${cleanName}`);
+    } catch (err) {
+      // Keep the typed Name + Gate so they can retry without re-typing
+      const msg = err instanceof Error ? err.message : 'تعذر تسجيل الدخول بحساب Google';
+      if (!msg.includes('popup-closed-by-user')) {
+        setAuthError('تعذر إتمام تسجيل الدخول. تأكد من السماح بالنوافذ المنبثقة والمحاولة مرة أخرى.');
       }
     } finally {
       setSigningIn(false);
     }
   };
 
+  const handleSwitchGate = () => {
+    setAuthError(null);
+    setGateSession(null);
+    setSelectedProfileId('');
+    try {
+      localStorage.removeItem('schutz_gate_session');
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const handleSignOut = async () => {
+    clearDriveAccessToken();
     await signOut(auth);
+    setGateSession(null);
     setActiveTab('dashboard');
     setSelectedProfileId('');
+    try {
+      localStorage.removeItem('schutz_gate_session');
+    } catch {
+      // ignore storage errors
+    }
   };
 
   const handleCopyText = async (text: string) => {
@@ -527,30 +887,64 @@ export default function App() {
       payload.lateThreshold && VALIDATION.timePattern.test(payload.lateThreshold)
         ? payload.lateThreshold
         : settings.lateThreshold;
-    const lateMins = computeLateMinutes(payload.checkInTime, threshold);
+    const effectiveCheckInTime =
+      canEditTime && VALIDATION.timePattern.test(payload.checkInTime)
+        ? payload.checkInTime
+        : cairoNow.timeStr;
+    const lateMins = computeLateMinutes(effectiveCheckInTime, threshold);
+    const cleanPersonName = clampStr(payload.personName, VALIDATION.maxName);
+    const cleanDepartment = clampStr(payload.department, VALIDATION.maxDepartment);
+    const cleanGate = clampStr(payload.gate, VALIDATION.maxGate);
+    const cleanNotes = clampStr(payload.notes, VALIDATION.maxNotes);
+    const cleanRecorderName = clampStr(activeOperator.name, VALIDATION.maxName);
+    const recordData: AttendanceRecord = {
+      id,
+      orgId: ORG_ID,
+      personName: cleanPersonName,
+      department: cleanDepartment,
+      roleType: payload.roleType,
+      dateKey: cairoNow.dateKey,
+      monthKey: cairoNow.monthKey,
+      checkInTime: effectiveCheckInTime,
+      checkOutTime: '',
+      isLate: lateMins > 0,
+      lateMinutes: clampInt(lateMins, 0, 1440),
+      gate: cleanGate,
+      notes: cleanNotes,
+      overtimeMinutes: 0,
+      overtimeReason: '',
+      earlyReason: '',
+      status: 'in',
+      recordedByUid: uid,
+      recordedByName: cleanRecorderName,
+    };
     try {
       await setDoc(doc(db, 'attendance', id), {
         orgId: ORG_ID,
-        personName: clampStr(payload.personName, VALIDATION.maxName),
-        department: clampStr(payload.department, VALIDATION.maxDepartment),
+        personName: cleanPersonName,
+        department: cleanDepartment,
         roleType: payload.roleType,
         dateKey: cairoNow.dateKey,
         monthKey: cairoNow.monthKey,
-        checkInTime: payload.checkInTime,
+        checkInTime: effectiveCheckInTime,
         checkOutTime: '',
         isLate: lateMins > 0,
         lateMinutes: clampInt(lateMins, 0, 1440),
-        gate: clampStr(payload.gate, VALIDATION.maxGate),
-        notes: clampStr(payload.notes, VALIDATION.maxNotes),
+        gate: cleanGate,
+        notes: cleanNotes,
         overtimeMinutes: 0,
         overtimeReason: '',
         earlyReason: '',
         status: 'in',
         recordedByUid: uid,
-        recordedByName: clampStr(activeOperator.name, VALIDATION.maxName),
+        recordedByName: cleanRecorderName,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      void upsertSheetRowIfConnected(
+        getAttendanceTabKey(recordData.roleType),
+        formatAttendanceRow(recordData),
+      );
       pushToast('success', `تم تسجيل حضور ${payload.personName}`);
     } catch (err) {
       pushToast('error', 'تعذر حفظ سجل الحضور');
@@ -558,16 +952,107 @@ export default function App() {
     }
   };
 
-  const handleAttendanceCheckOut = async (record: AttendanceRecord) => {
+  const handleAttendanceCheckOut = async (record: AttendanceRecord, customCheckOutTime?: string) => {
+    const effectiveOutTime =
+      canEditTime && customCheckOutTime && VALIDATION.timePattern.test(customCheckOutTime)
+        ? customCheckOutTime
+        : cairoNow.timeStr;
     try {
       await updateDoc(doc(db, 'attendance', record.id), {
-        checkOutTime: cairoNow.timeStr,
+        checkOutTime: effectiveOutTime,
         status: 'out',
         updatedAt: serverTimestamp(),
       });
+      void upsertSheetRowIfConnected(
+        getAttendanceTabKey(record.roleType),
+        formatAttendanceRow({
+          ...record,
+          checkOutTime: effectiveOutTime,
+          status: 'out',
+        }),
+      );
       pushToast('success', `تم تسجيل انصراف ${record.personName}`);
     } catch (err) {
       pushToast('error', 'تعذر تسجيل الانصراف');
+      handleFirestoreError(err, OperationType.UPDATE, `attendance/${record.id}`);
+    }
+  };
+
+  const handleUpdateAttendanceTimes = async (
+    record: AttendanceRecord,
+    next: {
+      checkInTime: string;
+      checkOutTime: string;
+      exitPermitTime?: string;
+      exitReturnTime?: string;
+      notes?: string;
+      lateThreshold?: string;
+    },
+  ) => {
+    if (!canEditTime) {
+      pushToast('error', 'تعديل الوقت متاح للمشرف وغرفة التحكم فقط');
+      return;
+    }
+    if (!VALIDATION.timePattern.test(next.checkInTime)) {
+      pushToast('error', 'يرجى إدخال وقت حضور صحيح');
+      return;
+    }
+    const cleanOut =
+      next.checkOutTime && VALIDATION.timePattern.test(next.checkOutTime) ? next.checkOutTime : '';
+    const cleanExit =
+      next.exitPermitTime !== undefined
+        ? next.exitPermitTime && VALIDATION.timePattern.test(next.exitPermitTime)
+          ? next.exitPermitTime
+          : ''
+        : record.exitPermitTime || '';
+    const cleanReturn =
+      cleanExit &&
+      (next.exitReturnTime !== undefined
+        ? next.exitReturnTime && VALIDATION.timePattern.test(next.exitReturnTime)
+          ? next.exitReturnTime
+          : ''
+        : record.exitReturnTime || '');
+    const threshold =
+      next.lateThreshold && VALIDATION.timePattern.test(next.lateThreshold)
+        ? next.lateThreshold
+        : settings.lateThreshold;
+    const lateMins = clampInt(computeLateMinutes(next.checkInTime, threshold), 0, 1440);
+    const nextStatus: 'in' | 'out' = cleanOut ? 'out' : 'in';
+    const cleanNotes =
+      next.notes !== undefined ? clampStr(next.notes, VALIDATION.maxNotes) : record.notes;
+
+    const patch: Record<string, unknown> = {
+      checkInTime: next.checkInTime,
+      checkOutTime: cleanOut,
+      isLate: lateMins > 0,
+      lateMinutes: lateMins,
+      status: nextStatus,
+      notes: cleanNotes,
+      updatedAt: serverTimestamp(),
+    };
+    if (next.exitPermitTime !== undefined) {
+      patch.exitPermitTime = cleanExit;
+      patch.exitReturnTime = cleanReturn;
+    }
+    try {
+      await updateDoc(doc(db, 'attendance', record.id), patch);
+      void upsertSheetRowIfConnected(
+        getAttendanceTabKey(record.roleType),
+        formatAttendanceRow({
+          ...record,
+          checkInTime: next.checkInTime,
+          checkOutTime: cleanOut,
+          isLate: lateMins > 0,
+          lateMinutes: lateMins,
+          status: nextStatus,
+          exitPermitTime: cleanExit,
+          exitReturnTime: cleanReturn,
+          notes: cleanNotes,
+        }),
+      );
+      pushToast('success', `تم تعديل توقيت ${record.personName} بنجاح`);
+    } catch (err) {
+      pushToast('error', 'تعذر تعديل التوقيت — تأكد من الصلاحيات وحاول مرة أخرى');
       handleFirestoreError(err, OperationType.UPDATE, `attendance/${record.id}`);
     }
   };
@@ -590,6 +1075,14 @@ export default function App() {
         overtimeReason: reason,
         updatedAt: serverTimestamp(),
       });
+      void upsertSheetRowIfConnected(
+        getAttendanceTabKey(record.roleType),
+        formatAttendanceRow({
+          ...record,
+          overtimeMinutes: mins,
+          overtimeReason: reason,
+        }),
+      );
       pushToast(
         'success',
         mins > 0
@@ -613,6 +1106,13 @@ export default function App() {
         earlyReason: reason,
         updatedAt: serverTimestamp(),
       });
+      void upsertSheetRowIfConnected(
+        getAttendanceTabKey(record.roleType),
+        formatAttendanceRow({
+          ...record,
+          earlyReason: reason,
+        }),
+      );
       pushToast(
         'success',
         reason
@@ -631,9 +1131,18 @@ export default function App() {
     exitReturnTime: string,
     exitPermitReason: string,
   ) => {
-    const cleanExit = exitPermitTime && VALIDATION.timePattern.test(exitPermitTime) ? exitPermitTime : '';
-    const cleanReturn =
-      cleanExit && exitReturnTime && VALIDATION.timePattern.test(exitReturnTime) ? exitReturnTime : '';
+    const existingExit = record.exitPermitTime || '';
+    const existingReturn = record.exitReturnTime || '';
+    let cleanExit: string;
+    let cleanReturn: string;
+    if (canEditTime) {
+      cleanExit = exitPermitTime && VALIDATION.timePattern.test(exitPermitTime) ? exitPermitTime : '';
+      cleanReturn =
+        cleanExit && exitReturnTime && VALIDATION.timePattern.test(exitReturnTime) ? exitReturnTime : '';
+    } else {
+      cleanExit = existingExit || cairoNow.timeStr;
+      cleanReturn = existingReturn || (exitReturnTime ? cairoNow.timeStr : '');
+    }
     const cleanReason = cleanExit ? clampStr(exitPermitReason, VALIDATION.maxExitPermitReason) : '';
     try {
       await updateDoc(doc(db, 'attendance', record.id), {
@@ -642,6 +1151,15 @@ export default function App() {
         exitPermitReason: cleanReason,
         updatedAt: serverTimestamp(),
       });
+      void upsertSheetRowIfConnected(
+        getAttendanceTabKey(record.roleType),
+        formatAttendanceRow({
+          ...record,
+          exitPermitTime: cleanExit,
+          exitReturnTime: cleanReturn,
+          exitPermitReason: cleanReason,
+        }),
+      );
       pushToast(
         'success',
         !cleanExit
@@ -689,19 +1207,36 @@ export default function App() {
       return;
     }
     const id = createSafeId(payload.group === 'worker' ? 'wkr' : 'stf');
+    const cleanDept = clampStr(payload.department || 'عام', VALIDATION.maxDepartment);
+    const cleanPhone = clampStr(payload.phone, VALIDATION.maxPhone);
+    const rosterRecord: RosterPerson = {
+      id,
+      orgId: ORG_ID,
+      fullName,
+      department: cleanDept,
+      group: payload.group,
+      roleType: payload.roleType,
+      phone: cleanPhone,
+      active: true,
+      createdByUid: uid,
+    };
     try {
       await setDoc(doc(db, 'roster', id), {
         orgId: ORG_ID,
         fullName,
-        department: clampStr(payload.department || 'عام', VALIDATION.maxDepartment),
+        department: cleanDept,
         group: payload.group,
         roleType: payload.roleType,
-        phone: clampStr(payload.phone, VALIDATION.maxPhone),
+        phone: cleanPhone,
         active: true,
         createdByUid: uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      void upsertSheetRowIfConnected(
+        getRosterTabKey(rosterRecord.group),
+        formatRosterRow(rosterRecord),
+      );
       pushToast('success', `تمت إضافة ${fullName} إلى القائمة الثابتة`);
     } catch (err) {
       pushToast('error', 'تعذر إضافة الاسم إلى القائمة الثابتة');
@@ -742,6 +1277,9 @@ export default function App() {
     try {
       await batch.commit();
       pushToast('success', `تم استيراد ${Math.min(items.length, 200)} اسم إلى القائمة الثابتة بنجاح`);
+      if (getCachedDriveToken()) {
+        pushToast('info', 'لمزامنة القائمة المستوردة مع Google Sheets اضغط «مزامنة جميع السجلات الآن»');
+      }
     } catch (err) {
       pushToast('error', 'تعذر استيراد القائمة الثابتة');
       handleFirestoreError(err, OperationType.WRITE, 'roster');
@@ -783,6 +1321,18 @@ export default function App() {
         active: person.active,
         updatedAt: serverTimestamp(),
       });
+      void upsertSheetRowIfConnected(
+        getRosterTabKey(next.group),
+        formatRosterRow({
+          ...person,
+          fullName,
+          department,
+          group: next.group,
+          roleType: next.roleType,
+          phone,
+          shift,
+        }),
+      );
       pushToast('success', `تم تحديث بيانات "${fullName}" بنجاح`);
     } catch (err) {
       pushToast('error', 'تعذر تحديث البيانات — تأكد من الصلاحيات وحاول مرة أخرى');
@@ -820,54 +1370,263 @@ export default function App() {
     hostOrDepartment: string;
     gate: string;
     entryTime: string;
+    exitTime?: string;
     expectedHours: number;
     badgeNumber: string;
     notes: string;
+    idCardFrontFile?: File | null;
+    idCardBackFile?: File | null;
   }) => {
     if (!uid) return;
+    let idCardFrontUrl: string | undefined;
+    let idCardBackUrl: string | undefined;
+    let usedFallbackFolder = false;
+    if (payload.idCardFrontFile || payload.idCardBackFile) {
+      try {
+        const uploaded = await uploadIdCardPhotosToDrive({
+          frontFile: payload.idCardFrontFile,
+          backFile: payload.idCardBackFile,
+          visitorName: payload.fullName,
+          idNumber: payload.idNumber,
+        });
+        idCardFrontUrl = uploaded.frontUrl;
+        idCardBackUrl = uploaded.backUrl;
+        usedFallbackFolder = Boolean(uploaded.usedFallbackFolder);
+      } catch (err) {
+        pushToast(
+          'error',
+          err instanceof Error ? err.message : 'تعذر حفظ صور البطاقة في Google Drive',
+        );
+        return;
+      }
+    }
     const id = createSafeId('prm');
+    const isStudentPermit =
+      payload.category === 'exit_permit' &&
+      (payload.badgeNumber.startsWith('STU-') || payload.idNumber.startsWith('stu_'));
+    const cleanExitTime =
+      (canEditTime || isStudentPermit) && payload.exitTime && VALIDATION.timePattern.test(payload.exitTime)
+        ? payload.exitTime
+        : '';
+    const initialStatus: GatePermit['status'] = cleanExitTime ? 'exited' : 'inside';
+    const permitRecord: GatePermit = {
+      id,
+      orgId: ORG_ID,
+      category: payload.category,
+      fullName: clampStr(payload.fullName, VALIDATION.maxName),
+      companyOrRelation: clampStr(payload.companyOrRelation, VALIDATION.maxName),
+      idNumber: clampStr(payload.idNumber, VALIDATION.maxIdNumber),
+      phone: clampStr(payload.phone, VALIDATION.maxPhone),
+      vehiclePlate: clampStr(payload.vehiclePlate, VALIDATION.maxPlate),
+      purpose: clampStr(payload.purpose, VALIDATION.maxPurpose),
+      hostOrDepartment: clampStr(payload.hostOrDepartment, VALIDATION.maxName),
+      gate: clampStr(payload.gate, VALIDATION.maxGate),
+      dateKey: cairoNow.dateKey,
+      monthKey: cairoNow.monthKey,
+      entryTime:
+        (canEditTime || isStudentPermit) && VALIDATION.timePattern.test(payload.entryTime)
+          ? payload.entryTime
+          : cairoNow.timeStr,
+      exitTime: cleanExitTime,
+      expectedHours: clampInt(payload.expectedHours, 1, 24),
+      badgeNumber: clampStr(payload.badgeNumber, VALIDATION.maxBadge),
+      status: initialStatus,
+      notes: clampStr(payload.notes, VALIDATION.maxNotes),
+      ...(idCardFrontUrl ? { idCardFrontUrl } : {}),
+      ...(idCardBackUrl ? { idCardBackUrl } : {}),
+      recordedByUid: uid,
+      recordedByName: clampStr(activeOperator.name, VALIDATION.maxName),
+    };
     try {
       await setDoc(doc(db, 'permits', id), {
         orgId: ORG_ID,
-        category: payload.category,
-        fullName: clampStr(payload.fullName, VALIDATION.maxName),
-        companyOrRelation: clampStr(payload.companyOrRelation, VALIDATION.maxName),
-        idNumber: clampStr(payload.idNumber, VALIDATION.maxIdNumber),
-        phone: clampStr(payload.phone, VALIDATION.maxPhone),
-        vehiclePlate: clampStr(payload.vehiclePlate, VALIDATION.maxPlate),
-        purpose: clampStr(payload.purpose, VALIDATION.maxPurpose),
-        hostOrDepartment: clampStr(payload.hostOrDepartment, VALIDATION.maxName),
-        gate: clampStr(payload.gate, VALIDATION.maxGate),
-        dateKey: cairoNow.dateKey,
-        monthKey: cairoNow.monthKey,
-        entryTime: payload.entryTime,
-        exitTime: '',
-        expectedHours: clampInt(payload.expectedHours, 1, 24),
-        badgeNumber: clampStr(payload.badgeNumber, VALIDATION.maxBadge),
-        status: 'inside',
-        notes: clampStr(payload.notes, VALIDATION.maxNotes),
+        category: permitRecord.category,
+        fullName: permitRecord.fullName,
+        companyOrRelation: permitRecord.companyOrRelation,
+        idNumber: permitRecord.idNumber,
+        phone: permitRecord.phone,
+        vehiclePlate: permitRecord.vehiclePlate,
+        purpose: permitRecord.purpose,
+        hostOrDepartment: permitRecord.hostOrDepartment,
+        gate: permitRecord.gate,
+        dateKey: permitRecord.dateKey,
+        monthKey: permitRecord.monthKey,
+        entryTime: permitRecord.entryTime,
+        exitTime: permitRecord.exitTime,
+        expectedHours: permitRecord.expectedHours,
+        badgeNumber: permitRecord.badgeNumber,
+        status: permitRecord.status,
+        notes: permitRecord.notes,
+        ...(idCardFrontUrl ? { idCardFrontUrl } : {}),
+        ...(idCardBackUrl ? { idCardBackUrl } : {}),
         recordedByUid: uid,
-        recordedByName: clampStr(activeOperator.name, VALIDATION.maxName),
+        recordedByName: permitRecord.recordedByName,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      pushToast('success', `تم إصدار تصريح دخول لـ ${payload.fullName}`);
+      void upsertSheetRowIfConnected('permits', formatPermitRow(permitRecord));
+      const isVehicle = payload.category === 'vehicle';
+
+      // Smart Cross-Tab Sync: if a driver or checked-in employee leaves in a vehicle,
+      // automatically record it as a mission (مأمورية) on their today attendance record.
+      let linkedMissionNames: string[] = [];
+      if (isVehicle) {
+        const todayAtt = attendance.filter((a) => a.dateKey === cairoNow.dateKey && a.status === 'in');
+        const matchedPeople = findCheckedInPeopleForVehicleTrip(
+          { driverName: permitRecord.fullName, passengersText: permitRecord.purpose },
+          todayAtt,
+        );
+        const batch = writeBatch(db);
+        let batchOps = 0;
+        for (const rec of matchedPeople) {
+          if (rec.exitPermitTime) continue; // Respect terminal-fill rule; live pill still shows in UI
+          const isDriver = namesMatchTolerant(rec.personName, permitRecord.fullName);
+          const reason = buildVehicleMissionReason({
+            vehiclePlate: permitRecord.vehiclePlate,
+            mission: permitRecord.companyOrRelation,
+            passengers: permitRecord.purpose,
+            isDriver,
+          });
+          batch.update(doc(db, 'attendance', rec.id), {
+            exitPermitTime: permitRecord.entryTime,
+            exitPermitReason: reason,
+            ...(cleanExitTime ? { exitReturnTime: cleanExitTime } : {}),
+            updatedAt: serverTimestamp(),
+          });
+          batchOps += 1;
+          linkedMissionNames.push(rec.personName);
+        }
+        if (batchOps > 0) {
+          try {
+            await batch.commit();
+          } catch {
+            // Non-blocking: live badge still appears in AttendanceTab even if rule rejects
+            linkedMissionNames = [];
+          }
+        }
+      }
+
+      const isStudentExit =
+        payload.category === 'exit_permit' &&
+        (payload.badgeNumber.startsWith('STU-') || payload.idNumber.startsWith('stu_'));
+
+      pushToast(
+        usedFallbackFolder ? 'warning' : 'success',
+        idCardFrontUrl || idCardBackUrl
+          ? usedFallbackFolder
+            ? `تم تسجيل زيارة ${payload.fullName} وحُفظت صور البطاقة في مجلد «صور البطاقات» على Drive (صلاحية التطبيق لا تصل للمجلد الخارجي)`
+            : `تم تسجيل زيارة ${payload.fullName} وحفظ صور البطاقة في Google Drive`
+          : isVehicle
+            ? linkedMissionNames.length > 0
+              ? `تم تسجيل خروج السيارة (${payload.vehiclePlate || payload.fullName}) وربط مأمورية تلقائياً لـ: ${linkedMissionNames.join('، ')}`
+              : cleanExitTime
+                ? `تم تسجيل حركة السيارة (${payload.vehiclePlate || payload.fullName}) خروج وعودة`
+                : `تم تسجيل خروج السيارة (${payload.vehiclePlate || payload.fullName})`
+            : isStudentExit
+              ? cleanExitTime
+                ? `تم تسجيل حركة الطالب ${payload.fullName} (دخول ${permitRecord.entryTime} · خروج ${cleanExitTime})`
+                : `تم تسجيل دخول الطالب ${payload.fullName} (${permitRecord.entryTime})`
+              : `تم تسجيل زيارة ${payload.fullName}`,
+      );
     } catch (err) {
-      pushToast('error', 'تعذر إصدار التصريح');
+      const isStudentExit =
+        payload.category === 'exit_permit' &&
+        (payload.badgeNumber.startsWith('STU-') || payload.idNumber.startsWith('stu_'));
+      pushToast(
+        'error',
+        payload.category === 'vehicle'
+          ? 'تعذر تسجيل حركة السيارة'
+          : isStudentExit
+            ? 'تعذر تسجيل خروج الطالب'
+            : 'تعذر تسجيل الزيارة',
+      );
       handleFirestoreError(err, OperationType.CREATE, `permits/${id}`);
     }
   };
 
-  const handlePermitExit = async (permit: GatePermit) => {
+  const handlePermitExit = async (
+    permit: GatePermit,
+    options?: {
+      exitTime?: string;
+      notes?: string;
+      hostOrDepartment?: string;
+      companyOrRelation?: string;
+    },
+  ) => {
+    const effectiveExitTime =
+      canEditTime && options?.exitTime && VALIDATION.timePattern.test(options.exitTime)
+        ? options.exitTime
+        : cairoNow.timeStr;
+    const patch: Record<string, unknown> = {
+      exitTime: effectiveExitTime,
+      status: 'exited',
+      updatedAt: serverTimestamp(),
+    };
+    const nextNotes =
+      options?.notes !== undefined ? clampStr(options.notes, VALIDATION.maxNotes) : permit.notes;
+    if (options?.notes !== undefined) {
+      patch.notes = nextNotes;
+    }
+    const nextHost =
+      options?.hostOrDepartment !== undefined
+        ? clampStr(options.hostOrDepartment, VALIDATION.maxName)
+        : permit.hostOrDepartment;
+    if (options?.hostOrDepartment !== undefined) {
+      patch.hostOrDepartment = nextHost;
+    }
+    const nextCompany =
+      options?.companyOrRelation !== undefined
+        ? clampStr(options.companyOrRelation, VALIDATION.maxName)
+        : permit.companyOrRelation;
+    if (options?.companyOrRelation !== undefined) {
+      patch.companyOrRelation = nextCompany;
+    }
     try {
-      await updateDoc(doc(db, 'permits', permit.id), {
-        exitTime: cairoNow.timeStr,
-        status: 'exited',
-        updatedAt: serverTimestamp(),
-      });
-      pushToast('success', `تم تسجيل خروج ${permit.fullName}`);
+      await updateDoc(doc(db, 'permits', permit.id), patch);
+      void upsertSheetRowIfConnected(
+        'permits',
+        formatPermitRow({
+          ...permit,
+          exitTime: effectiveExitTime,
+          status: 'exited',
+          notes: nextNotes,
+          hostOrDepartment: nextHost,
+          companyOrRelation: nextCompany,
+        }),
+      );
+
+      // Smart Cross-Tab Sync: close matching open vehicle mission on today's attendance
+      if (permit.category === 'vehicle') {
+        const openMissions = attendance.filter(
+          (a) =>
+            a.dateKey === permit.dateKey &&
+            a.exitPermitTime === permit.entryTime &&
+            !a.exitReturnTime,
+        );
+        if (openMissions.length > 0) {
+          const batch = writeBatch(db);
+          openMissions.forEach((rec) => {
+            batch.update(doc(db, 'attendance', rec.id), {
+              exitReturnTime: effectiveExitTime,
+              updatedAt: serverTimestamp(),
+            });
+          });
+          try {
+            await batch.commit();
+          } catch {
+            // Non-blocking secondary sync
+          }
+        }
+      }
+
+      pushToast(
+        'success',
+        permit.category === 'vehicle'
+          ? `تم تسجيل دخول السيارة (${permit.vehiclePlate || permit.fullName})`
+          : `تم تسجيل خروج ${permit.fullName}`,
+      );
     } catch (err) {
-      pushToast('error', 'تعذر تسجيل الخروج');
+      pushToast('error', permit.category === 'vehicle' ? 'تعذر تسجيل دخول السيارة' : 'تعذر تسجيل الخروج');
       handleFirestoreError(err, OperationType.UPDATE, `permits/${permit.id}`);
     }
   };
@@ -879,9 +1638,77 @@ export default function App() {
         status: 'cancelled',
         updatedAt: serverTimestamp(),
       });
+      void upsertSheetRowIfConnected(
+        'permits',
+        formatPermitRow({ ...permit, exitTime: cairoNow.timeStr, status: 'cancelled' }),
+      );
       pushToast('info', `تم إلغاء تصريح ${permit.fullName}`);
     } catch (err) {
       pushToast('error', 'تعذر إلغاء التصريح');
+      handleFirestoreError(err, OperationType.UPDATE, `permits/${permit.id}`);
+    }
+  };
+
+  const handleUpdatePermitTimes = async (
+    permit: GatePermit,
+    next: {
+      entryTime: string;
+      exitTime: string;
+      status: GatePermit['status'];
+      notes: string;
+      hostOrDepartment?: string;
+      companyOrRelation?: string;
+    },
+  ) => {
+    if (!canEditTime) {
+      pushToast('error', 'تعديل الوقت متاح للمشرف وغرفة التحكم فقط');
+      return;
+    }
+    if (!VALIDATION.timePattern.test(next.entryTime)) {
+      pushToast('error', 'يرجى إدخال وقت دخول صحيح');
+      return;
+    }
+    const cleanExit =
+      next.exitTime && VALIDATION.timePattern.test(next.exitTime) ? next.exitTime : '';
+    const cleanNotes = clampStr(next.notes, VALIDATION.maxNotes);
+    const cleanHost =
+      next.hostOrDepartment !== undefined
+        ? clampStr(next.hostOrDepartment, VALIDATION.maxName)
+        : permit.hostOrDepartment;
+    const cleanCompany =
+      next.companyOrRelation !== undefined
+        ? clampStr(next.companyOrRelation, VALIDATION.maxName)
+        : permit.companyOrRelation;
+    const patch: Record<string, unknown> = {
+      entryTime: next.entryTime,
+      exitTime: cleanExit,
+      status: next.status,
+      notes: cleanNotes,
+      updatedAt: serverTimestamp(),
+    };
+    if (next.hostOrDepartment !== undefined) {
+      patch.hostOrDepartment = cleanHost;
+    }
+    if (next.companyOrRelation !== undefined) {
+      patch.companyOrRelation = cleanCompany;
+    }
+    try {
+      await updateDoc(doc(db, 'permits', permit.id), patch);
+      void upsertSheetRowIfConnected(
+        'permits',
+        formatPermitRow({
+          ...permit,
+          entryTime: next.entryTime,
+          exitTime: cleanExit,
+          status: next.status,
+          notes: cleanNotes,
+          hostOrDepartment: cleanHost,
+          companyOrRelation: cleanCompany,
+        }),
+      );
+      pushToast('success', `تم تعديل توقيت تصريح ${permit.fullName}`);
+    } catch (err) {
+      pushToast('error', 'تعذر تعديل توقيت التصريح — تأكد من الصلاحيات وحاول مرة أخرى');
       handleFirestoreError(err, OperationType.UPDATE, `permits/${permit.id}`);
     }
   };
@@ -913,18 +1740,29 @@ export default function App() {
   }) => {
     if (!uid) return;
     const id = createSafeId('rvis');
+    const visitorRecord: RegularVisitor = {
+      id,
+      orgId: ORG_ID,
+      fullName: clampStr(payload.fullName, VALIDATION.maxName),
+      role: clampStr(payload.role, VALIDATION.maxDepartment),
+      purpose: clampStr(payload.purpose, VALIDATION.maxPurpose),
+      phone: clampStr(payload.phone, VALIDATION.maxPhone),
+      active: true,
+      createdByUid: uid,
+    };
     try {
       await setDoc(doc(db, 'regular_visitors', id), {
         orgId: ORG_ID,
-        fullName: clampStr(payload.fullName, VALIDATION.maxName),
-        role: clampStr(payload.role, VALIDATION.maxDepartment),
-        purpose: clampStr(payload.purpose, VALIDATION.maxPurpose),
-        phone: clampStr(payload.phone, VALIDATION.maxPhone),
+        fullName: visitorRecord.fullName,
+        role: visitorRecord.role,
+        purpose: visitorRecord.purpose,
+        phone: visitorRecord.phone,
         active: true,
         createdByUid: uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      void upsertSheetRowIfConnected('regularVisitors', formatRegularVisitorRow(visitorRecord));
       pushToast('success', `تمت إضافة ${payload.fullName} للزيارات الأساسية`);
     } catch (err) {
       pushToast('error', 'تعذر إضافة الزيارة الأساسية');
@@ -950,6 +1788,463 @@ export default function App() {
     });
   };
 
+  // Residents & Registered Vehicles CRUD
+  const handleAddResident = async (payload: ResidentFormPayload) => {
+    if (!uid) return;
+    const id = createSafeId('res');
+    const record: ResidentRecord = {
+      id,
+      orgId: ORG_ID,
+      fullName: clampStr(payload.fullName, VALIDATION.maxName),
+      residentType: payload.residentType,
+      unitOrDept: clampStr(payload.unitOrDept, 120),
+      phone: clampStr(payload.phone, VALIDATION.maxPhone),
+      vehiclePlate: clampStr(payload.vehiclePlate, VALIDATION.maxPlate),
+      vehicleModel: clampStr(payload.vehicleModel, 80),
+      vehicleColor: clampStr(payload.vehicleColor, 40),
+      stickerNumber: clampStr(payload.stickerNumber, 40),
+      status: 'active',
+      notes: clampStr(payload.notes, VALIDATION.maxNotes),
+      recordedByUid: uid,
+      recordedByName: activeOperator.name,
+    };
+    try {
+      await setDoc(doc(db, 'residents', id), {
+        orgId: record.orgId,
+        fullName: record.fullName,
+        residentType: record.residentType,
+        unitOrDept: record.unitOrDept,
+        phone: record.phone,
+        vehiclePlate: record.vehiclePlate,
+        vehicleModel: record.vehicleModel,
+        vehicleColor: record.vehicleColor,
+        stickerNumber: record.stickerNumber,
+        status: record.status,
+        notes: record.notes,
+        recordedByUid: record.recordedByUid,
+        recordedByName: record.recordedByName,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void upsertSheetRowIfConnected('residents', formatResidentRow(record));
+      pushToast('success', `تم تسجيل ${record.fullName} في دليل المقيمين والسيارات`);
+    } catch (err) {
+      pushToast('error', 'تعذر تسجيل المقيم أو السيارة');
+      handleFirestoreError(err, OperationType.CREATE, `residents/${id}`);
+    }
+  };
+
+  const handleUpdateResident = async (
+    resident: ResidentRecord,
+    next: ResidentFormPayload & { status: ResidentStatus },
+  ) => {
+    if (!uid || !(isAdmin || isSupervisor)) {
+      pushToast('error', 'تعديل بيانات المقيمين متاح للمشرفين ومدير النظام فقط');
+      return;
+    }
+    const patch = {
+      fullName: clampStr(next.fullName, VALIDATION.maxName),
+      residentType: next.residentType,
+      unitOrDept: clampStr(next.unitOrDept, 120),
+      phone: clampStr(next.phone, VALIDATION.maxPhone),
+      vehiclePlate: clampStr(next.vehiclePlate, VALIDATION.maxPlate),
+      vehicleModel: clampStr(next.vehicleModel, 80),
+      vehicleColor: clampStr(next.vehicleColor, 40),
+      stickerNumber: clampStr(next.stickerNumber, 40),
+      status: next.status,
+      notes: clampStr(next.notes, VALIDATION.maxNotes),
+    };
+    try {
+      await updateDoc(doc(db, 'residents', resident.id), {
+        ...patch,
+        updatedAt: serverTimestamp(),
+      });
+      void upsertSheetRowIfConnected('residents', formatResidentRow({ ...resident, ...patch }));
+      pushToast('success', `تم تحديث بيانات ${patch.fullName}`);
+    } catch (err) {
+      pushToast('error', 'تعذر تحديث بيانات المقيم');
+      handleFirestoreError(err, OperationType.UPDATE, `residents/${resident.id}`);
+    }
+  };
+
+  const handleToggleResidentStatus = async (resident: ResidentRecord) => {
+    if (!uid || !(isAdmin || isSupervisor)) {
+      pushToast('error', 'تغيير الحالة متاح للمشرفين ومدير النظام فقط');
+      return;
+    }
+    const nextStatus: ResidentStatus = resident.status === 'active' ? 'inactive' : 'active';
+    try {
+      await updateDoc(doc(db, 'residents', resident.id), {
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+      void upsertSheetRowIfConnected(
+        'residents',
+        formatResidentRow({ ...resident, status: nextStatus }),
+      );
+      pushToast(
+        'success',
+        nextStatus === 'active' ? `تم تفعيل ${resident.fullName}` : `تم إيقاف ${resident.fullName}`,
+      );
+    } catch (err) {
+      pushToast('error', 'تعذر تغيير حالة السجل');
+      handleFirestoreError(err, OperationType.UPDATE, `residents/${resident.id}`);
+    }
+  };
+
+  const handleDeleteResident = (resident: ResidentRecord) => {
+    setConfirmState({
+      open: true,
+      title: 'حذف سجل مقيم / سيارة',
+      message: `هل تريد حذف "${resident.fullName}"${resident.vehiclePlate ? ` (${resident.vehiclePlate})` : ''} نهائياً من الدليل؟`,
+      onConfirm: async () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        try {
+          await deleteDoc(doc(db, 'residents', resident.id));
+          pushToast('success', 'تم حذف السجل من المقيمين والسيارات');
+        } catch (err) {
+          pushToast('error', 'تعذر حذف السجل');
+          handleFirestoreError(err, OperationType.DELETE, `residents/${resident.id}`);
+        }
+      },
+    });
+  };
+
+  // Resident Exit & Travel Logs CRUD
+  const handleAddResidentLog = async (payload: ResidentMovementFormPayload) => {
+    if (!uid) return;
+    const id = createSafeId('rlog');
+    const dateKey = payload.dateKey || cairoNow.dateKey;
+    const monthKey = dateKey.slice(0, 7);
+    const exitTime =
+      canEditTime && VALIDATION.timePattern.test(payload.exitTime)
+        ? payload.exitTime
+        : cairoNow.timeStr;
+    const record: ResidentLog = {
+      id,
+      orgId: ORG_ID,
+      residentName: clampStr(payload.residentName, VALIDATION.maxName),
+      buildingApt: clampStr(payload.buildingApt, 120),
+      movementType: payload.movementType,
+      dateKey,
+      monthKey,
+      exitTime,
+      returnDateKey:
+        payload.movementType === 'travel' && VALIDATION.dateKeyPattern.test(payload.returnDateKey)
+          ? payload.returnDateKey
+          : '',
+      returnTime: '',
+      destination:
+        payload.movementType === 'travel' ? clampStr(payload.destination, 160) : '',
+      status: 'out',
+      notes: clampStr(payload.notes, VALIDATION.maxNotes),
+      recordedByUid: uid,
+      recordedByName: activeOperator.name,
+    };
+    try {
+      await setDoc(doc(db, 'resident_logs', id), {
+        orgId: record.orgId,
+        residentName: record.residentName,
+        buildingApt: record.buildingApt,
+        movementType: record.movementType,
+        dateKey: record.dateKey,
+        monthKey: record.monthKey,
+        exitTime: record.exitTime,
+        returnDateKey: record.returnDateKey,
+        returnTime: record.returnTime,
+        destination: record.destination,
+        status: record.status,
+        notes: record.notes,
+        recordedByUid: record.recordedByUid,
+        recordedByName: record.recordedByName,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void upsertSheetRowIfConnected('residentLogs', formatResidentLogRow(record));
+      pushToast(
+        'success',
+        record.movementType === 'travel'
+          ? `تم تسجيل سفر ${record.residentName}`
+          : `تم تسجيل خروج ${record.residentName}`,
+      );
+    } catch (err) {
+      pushToast('error', 'تعذر حفظ حركة المقيم');
+      handleFirestoreError(err, OperationType.CREATE, `resident_logs/${id}`);
+    }
+  };
+
+  const handleMarkResidentReturned = async (log: ResidentLog) => {
+    if (!uid) return;
+    const returnDateKey = cairoNow.dateKey;
+    const returnTime = cairoNow.timeStr;
+    try {
+      await updateDoc(doc(db, 'resident_logs', log.id), {
+        status: 'returned',
+        returnDateKey,
+        returnTime,
+        updatedAt: serverTimestamp(),
+      });
+      void upsertSheetRowIfConnected(
+        'residentLogs',
+        formatResidentLogRow({
+          ...log,
+          status: 'returned',
+          returnDateKey,
+          returnTime,
+        }),
+      );
+      pushToast('success', `تم تسجيل عودة ${log.residentName} إلى الحرم`);
+    } catch (err) {
+      pushToast('error', 'تعذر تسجيل عودة المقيم');
+      handleFirestoreError(err, OperationType.UPDATE, `resident_logs/${log.id}`);
+    }
+  };
+
+  const handleDeleteResidentLog = (log: ResidentLog) => {
+    setConfirmState({
+      open: true,
+      title: 'حذف سجل خروج / سفر مقيم',
+      message: `هل تريد حذف سجل "${log.residentName}" (${log.dateKey}) نهائياً؟`,
+      onConfirm: async () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        try {
+          await deleteDoc(doc(db, 'resident_logs', log.id));
+          pushToast('success', 'تم حذف السجل');
+        } catch (err) {
+          pushToast('error', 'تعذر حذف السجل');
+          handleFirestoreError(err, OperationType.DELETE, `resident_logs/${log.id}`);
+        }
+      },
+    });
+  };
+
+  // Security Company & Police Service Duty Shifts CRUD
+  const handleAddSecurityShift = async (payload: SecurityShiftPayload) => {
+    if (!uid) return;
+    const id = createSafeId('ssh');
+    const cleanDate = VALIDATION.dateKeyPattern.test(payload.dateKey)
+      ? payload.dateKey
+      : cairoNow.dateKey;
+    const monthKey = cleanDate.slice(0, 7);
+    const cleanStatus =
+      payload.status === 'completed' && payload.endTime.length === 5
+        ? 'completed'
+        : 'on_duty';
+    try {
+      await setDoc(doc(db, 'security_shifts', id), {
+        orgId: ORG_ID,
+        unit: payload.unit,
+        personName: clampStr(payload.personName, VALIDATION.maxName),
+        postOrGate: clampStr(payload.postOrGate, VALIDATION.maxGate),
+        shiftLabel: clampStr(payload.shiftLabel, VALIDATION.maxShift),
+        dateKey: cleanDate,
+        monthKey,
+        startTime: payload.startTime,
+        endDateKey: cleanStatus === 'completed' ? payload.endDateKey : '',
+        endTime: cleanStatus === 'completed' ? payload.endTime : '',
+        durationMinutes:
+          cleanStatus === 'completed' ? clampInt(payload.durationMinutes, 0, 2880) : 0,
+        status: cleanStatus,
+        notes: clampStr(payload.notes, VALIDATION.maxNotes),
+        recordedByUid: uid,
+        recordedByName: activeOperator.name,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      pushToast(
+        'success',
+        cleanStatus === 'completed'
+          ? `تم حفظ وقت خدمة ${payload.personName}`
+          : `تم بدء خدمة ${payload.personName}`,
+      );
+    } catch (err) {
+      pushToast('error', 'تعذر حفظ وقت الخدمة');
+      handleFirestoreError(err, OperationType.CREATE, `security_shifts/${id}`);
+    }
+  };
+
+  const handleEndSecurityShift = async (
+    shift: SecurityShift,
+    payload: {
+      endDateKey: string;
+      endTime: string;
+      durationMinutes: number;
+      notes: string;
+    },
+  ) => {
+    if (!uid) return;
+    try {
+      await updateDoc(doc(db, 'security_shifts', shift.id), {
+        endDateKey: payload.endDateKey,
+        endTime: payload.endTime,
+        durationMinutes: clampInt(payload.durationMinutes, 0, 2880),
+        status: 'completed',
+        notes: clampStr(payload.notes, VALIDATION.maxNotes),
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('success', `تم إنهاء وحفظ خدمة ${shift.personName}`);
+    } catch (err) {
+      pushToast('error', 'تعذر إنهاء الخدمة');
+      handleFirestoreError(err, OperationType.UPDATE, `security_shifts/${shift.id}`);
+    }
+  };
+
+  const handleUpdateSecurityShift = async (
+    shift: SecurityShift,
+    payload: {
+      postOrGate: string;
+      shiftLabel: string;
+      startTime: string;
+      endDateKey: string;
+      endTime: string;
+      durationMinutes: number;
+      status: 'on_duty' | 'completed';
+      notes: string;
+    },
+  ) => {
+    if (!uid) return;
+    const isCompleted = payload.status === 'completed' && payload.endTime.length === 5;
+    try {
+      await updateDoc(doc(db, 'security_shifts', shift.id), {
+        postOrGate: clampStr(payload.postOrGate, VALIDATION.maxGate),
+        shiftLabel: clampStr(payload.shiftLabel, VALIDATION.maxShift),
+        startTime: payload.startTime,
+        endDateKey: isCompleted ? payload.endDateKey : '',
+        endTime: isCompleted ? payload.endTime : '',
+        durationMinutes: isCompleted ? clampInt(payload.durationMinutes, 0, 2880) : 0,
+        status: isCompleted ? 'completed' : 'on_duty',
+        notes: clampStr(payload.notes, VALIDATION.maxNotes),
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('success', `تم تحديث سجل خدمة ${shift.personName}`);
+    } catch (err) {
+      pushToast('error', 'تعذر تعديل سجل الخدمة');
+      handleFirestoreError(err, OperationType.UPDATE, `security_shifts/${shift.id}`);
+    }
+  };
+
+  const handleDeleteSecurityShift = (shift: SecurityShift) => {
+    setConfirmState({
+      open: true,
+      title: 'حذف سجل خدمة',
+      message: `هل تريد حذف سجل خدمة "${shift.personName}" (${shift.dateKey}) نهائياً؟`,
+      onConfirm: async () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        try {
+          await deleteDoc(doc(db, 'security_shifts', shift.id));
+          pushToast('success', 'تم حذف سجل الخدمة');
+        } catch (err) {
+          pushToast('error', 'تعذر حذف سجل الخدمة');
+          handleFirestoreError(err, OperationType.DELETE, `security_shifts/${shift.id}`);
+        }
+      },
+    });
+  };
+
+  // Editable Student Overrides & Custom Students CRUD
+  const handleSaveStudent = async (payload: {
+    id: string;
+    name: string;
+    grade: string;
+    photoUrl: string;
+    gate: string;
+    gateTags: Array<'main' | 'gate2' | 'bus' | 'resident'>;
+    drivers: Array<{ name: string; phone: string; photoUrl: string }>;
+    notes: string[];
+    isCustom: boolean;
+  }) => {
+    if (!uid) return;
+    if (!isAdmin && !isSupervisor) {
+      pushToast('error', 'تعديل بيانات الطلاب متاح للمشرف وغرفة التحكم فقط');
+      return;
+    }
+    const cleanId = VALIDATION.idPattern.test(payload.id) ? payload.id : createSafeId('stu');
+    const cleanName = clampStr(payload.name, 120);
+    if (cleanName.length < 2) {
+      pushToast('error', 'يرجى إدخال اسم الطالب');
+      return;
+    }
+    const cleanPhoto = payload.photoUrl.trim().slice(0, 500);
+    if (cleanPhoto && !/^https:\/\/.{4,}$/i.test(cleanPhoto)) {
+      pushToast('error', 'يجب أن يبدأ رابط الصورة بـ https://');
+      return;
+    }
+    const cleanDrivers = payload.drivers
+      .slice(0, 10)
+      .map((d) => ({
+        name: clampStr(d.name, 120),
+        phone: clampStr(d.phone, 32),
+        photoUrl: /^https:\/\/.{4,}$/i.test(d.photoUrl.trim()) ? d.photoUrl.trim().slice(0, 500) : '',
+      }))
+      .filter((d) => d.name || d.phone || d.photoUrl);
+    const cleanNotes = payload.notes
+      .map((n) => clampStr(n, 200))
+      .filter(Boolean)
+      .slice(0, 10);
+    const cleanGateTags = payload.gateTags.slice(0, 4);
+    const existsInCloud = studentOverrides.some((s) => s.id === cleanId);
+    const docData = {
+      name: cleanName,
+      grade: clampStr(payload.grade, 40) || 'KG',
+      photoUrl: cleanPhoto,
+      gate: clampStr(payload.gate, 80),
+      gateTags: cleanGateTags,
+      drivers: cleanDrivers,
+      notes: cleanNotes,
+      updatedByUid: uid,
+      updatedByName: clampStr(activeOperator.name, VALIDATION.maxName),
+      updatedAt: serverTimestamp(),
+    };
+    try {
+      if (existsInCloud) {
+        await updateDoc(doc(db, 'students', cleanId), docData);
+      } else {
+        await setDoc(doc(db, 'students', cleanId), {
+          orgId: ORG_ID,
+          ...docData,
+          isCustom: payload.isCustom,
+          createdAt: serverTimestamp(),
+        });
+      }
+      pushToast(
+        'success',
+        existsInCloud || !payload.isCustom
+          ? `تم حفظ تعديلات بيانات الطالب ${cleanName}`
+          : `تم إضافة الطالب ${cleanName} بنجاح`,
+      );
+    } catch (err) {
+      pushToast('error', 'تعذر حفظ بيانات الطالب');
+      handleFirestoreError(
+        err,
+        existsInCloud ? OperationType.UPDATE : OperationType.CREATE,
+        `students/${cleanId}`,
+      );
+    }
+  };
+
+  const handleDeleteStudentOverride = (studentId: string, studentName: string, isCustom: boolean) => {
+    setConfirmState({
+      open: true,
+      title: isCustom ? 'حذف الطالب' : 'استعادة البيانات الأصلية',
+      message: isCustom
+        ? `هل تريد حذف الطالب "${studentName}" نهائياً؟`
+        : `هل تريد إلغاء التعديلات المحفوظة واستعادة البيانات الأصلية للطالب "${studentName}"؟`,
+      onConfirm: async () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        try {
+          await deleteDoc(doc(db, 'students', studentId));
+          pushToast(
+            'success',
+            isCustom ? 'تم حذف الطالب' : `تمت استعادة البيانات الأصلية للطالب ${studentName}`,
+          );
+        } catch (err) {
+          pushToast('error', 'تعذر تنفيذ العملية');
+          handleFirestoreError(err, OperationType.DELETE, `students/${studentId}`);
+        }
+      },
+    });
+  };
+
   // Keys & Key Audit Logs CRUD (atomic writeBatch)
   const handleAddKey = async (payload: {
     keyCode: string;
@@ -960,23 +2255,40 @@ export default function App() {
   }) => {
     if (!uid) return;
     const id = createSafeId('key');
+    const keyRecord: SecurityKey = {
+      id,
+      orgId: ORG_ID,
+      keyCode: clampStr(payload.keyCode, VALIDATION.maxKeyCode),
+      roomName: clampStr(payload.roomName, VALIDATION.maxName),
+      building: clampStr(payload.building, VALIDATION.maxDepartment),
+      totalCopies: clampInt(payload.totalCopies, 1, 50),
+      status: 'available',
+      currentHolder: '',
+      holderDepartment: '',
+      holderPhone: '',
+      checkedOutAt: '',
+      lastGate: activeOperator.gate,
+      notes: clampStr(payload.notes, VALIDATION.maxShortNotes),
+      updatedByUid: uid,
+    };
     try {
       await setDoc(doc(db, 'keys', id), {
         orgId: ORG_ID,
-        keyCode: clampStr(payload.keyCode, VALIDATION.maxKeyCode),
-        roomName: clampStr(payload.roomName, VALIDATION.maxName),
-        building: clampStr(payload.building, VALIDATION.maxDepartment),
-        totalCopies: clampInt(payload.totalCopies, 1, 50),
+        keyCode: keyRecord.keyCode,
+        roomName: keyRecord.roomName,
+        building: keyRecord.building,
+        totalCopies: keyRecord.totalCopies,
         status: 'available',
         currentHolder: '',
         holderDepartment: '',
         holderPhone: '',
         checkedOutAt: '',
-        lastGate: activeOperator.gate,
-        notes: clampStr(payload.notes, VALIDATION.maxShortNotes),
+        lastGate: keyRecord.lastGate,
+        notes: keyRecord.notes,
         updatedByUid: uid,
         updatedAt: serverTimestamp(),
       });
+      void upsertSheetRowIfConnected('keys', formatKeyRow(keyRecord));
       pushToast('success', `تمت إضافة المفتاح ${payload.keyCode}`);
     } catch (err) {
       pushToast('error', 'تعذر إضافة المفتاح');
@@ -995,36 +2307,98 @@ export default function App() {
     if (!uid) return;
     const batch = writeBatch(db);
     const logId = createSafeId('klog');
-    batch.update(doc(db, 'keys', key.id), {
-      status: 'checked_out',
-      currentHolder: clampStr(holderName, VALIDATION.maxName),
-      holderDepartment: clampStr(holderDept, VALIDATION.maxDepartment),
-      holderPhone: clampStr(holderPhone, VALIDATION.maxPhone),
-      checkedOutAt: `${cairoNow.dateKey} ${cairoNow.timeStr}`,
-      lastGate: clampStr(gate, VALIDATION.maxGate),
-      notes: clampStr(notes, VALIDATION.maxShortNotes),
-      updatedByUid: uid,
-      updatedAt: serverTimestamp(),
-    });
+    const cleanHolder = clampStr(holderName, VALIDATION.maxName);
+    const cleanDept = clampStr(holderDept, VALIDATION.maxDepartment);
+    const cleanPhone = clampStr(holderPhone, VALIDATION.maxPhone);
+    const cleanGate = clampStr(gate, VALIDATION.maxGate);
+    const cleanNotes = clampStr(notes, VALIDATION.maxShortNotes);
+    const checkedOutAt = `${cairoNow.dateKey} ${cairoNow.timeStr}`;
+    const recorderName = clampStr(activeOperator.name, VALIDATION.maxName);
+
+    const alreadyInFirestore = keys.some((k) => k.id === key.id);
+    if (alreadyInFirestore) {
+      batch.update(doc(db, 'keys', key.id), {
+        status: 'checked_out',
+        currentHolder: cleanHolder,
+        holderDepartment: cleanDept,
+        holderPhone: cleanPhone,
+        checkedOutAt,
+        lastGate: cleanGate,
+        notes: cleanNotes,
+        updatedByUid: uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(doc(db, 'keys', key.id), {
+        orgId: ORG_ID,
+        keyCode: clampStr(key.keyCode, VALIDATION.maxKeyCode),
+        roomName: clampStr(key.roomName, VALIDATION.maxName),
+        building: clampStr(key.building, VALIDATION.maxDepartment),
+        totalCopies: clampInt(key.totalCopies || 1, 1, 50),
+        status: 'checked_out',
+        currentHolder: cleanHolder,
+        holderDepartment: cleanDept,
+        holderPhone: cleanPhone,
+        checkedOutAt,
+        lastGate: cleanGate,
+        notes: cleanNotes,
+        updatedByUid: uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
     batch.set(doc(db, 'key_logs', logId), {
       orgId: ORG_ID,
       keyId: key.id,
       keyCode: key.keyCode,
       roomName: key.roomName,
       action: 'checkout',
-      holderName: clampStr(holderName, VALIDATION.maxName),
-      holderDepartment: clampStr(holderDept, VALIDATION.maxDepartment),
-      gate: clampStr(gate, VALIDATION.maxGate),
+      holderName: cleanHolder,
+      holderDepartment: cleanDept,
+      gate: cleanGate,
       dateKey: cairoNow.dateKey,
       monthKey: cairoNow.monthKey,
       timeStr: cairoNow.timeStr,
-      notes: clampStr(notes, VALIDATION.maxShortNotes),
+      notes: cleanNotes,
       recordedByUid: uid,
-      recordedByName: clampStr(activeOperator.name, VALIDATION.maxName),
+      recordedByName: recorderName,
       createdAt: serverTimestamp(),
     });
     try {
       await batch.commit();
+      void upsertSheetRowIfConnected(
+        'keys',
+        formatKeyRow({
+          ...key,
+          status: 'checked_out',
+          currentHolder: cleanHolder,
+          holderDepartment: cleanDept,
+          holderPhone: cleanPhone,
+          checkedOutAt,
+          lastGate: cleanGate,
+          notes: cleanNotes,
+          updatedByUid: uid,
+        }),
+      );
+      void upsertSheetRowIfConnected(
+        'keyLogs',
+        formatKeyLogRow({
+          id: logId,
+          orgId: ORG_ID,
+          keyId: key.id,
+          keyCode: key.keyCode,
+          roomName: key.roomName,
+          action: 'checkout',
+          holderName: cleanHolder,
+          holderDepartment: cleanDept,
+          gate: cleanGate,
+          dateKey: cairoNow.dateKey,
+          monthKey: cairoNow.monthKey,
+          timeStr: cairoNow.timeStr,
+          notes: cleanNotes,
+          recordedByUid: uid,
+          recordedByName: recorderName,
+        }),
+      );
       pushToast('success', `تم صرف مفتاح ${key.keyCode} لـ ${holderName}`);
     } catch (err) {
       pushToast('error', 'تعذر صرف المفتاح');
@@ -1036,14 +2410,21 @@ export default function App() {
     if (!uid) return;
     const batch = writeBatch(db);
     const logId = createSafeId('klog');
+    const cleanGate = clampStr(gate || key.lastGate, VALIDATION.maxGate);
+    const cleanLogGate = clampStr(gate || key.lastGate || activeOperator.gate, VALIDATION.maxGate);
+    const cleanHolder = clampStr(key.currentHolder || 'مستلم', VALIDATION.maxName);
+    const cleanDept = clampStr(key.holderDepartment, VALIDATION.maxDepartment);
+    const cleanNotes = clampStr(notes, VALIDATION.maxShortNotes);
+    const recorderName = clampStr(activeOperator.name, VALIDATION.maxName);
+
     batch.update(doc(db, 'keys', key.id), {
       status: 'available',
       currentHolder: '',
       holderDepartment: '',
       holderPhone: '',
       checkedOutAt: '',
-      lastGate: clampStr(gate || key.lastGate, VALIDATION.maxGate),
-      notes: clampStr(notes, VALIDATION.maxShortNotes),
+      lastGate: cleanGate,
+      notes: cleanNotes,
       updatedByUid: uid,
       updatedAt: serverTimestamp(),
     });
@@ -1053,19 +2434,53 @@ export default function App() {
       keyCode: key.keyCode,
       roomName: key.roomName,
       action: 'return',
-      holderName: clampStr(key.currentHolder || 'مستلم', VALIDATION.maxName),
-      holderDepartment: clampStr(key.holderDepartment, VALIDATION.maxDepartment),
-      gate: clampStr(gate || key.lastGate || activeOperator.gate, VALIDATION.maxGate),
+      holderName: cleanHolder,
+      holderDepartment: cleanDept,
+      gate: cleanLogGate,
       dateKey: cairoNow.dateKey,
       monthKey: cairoNow.monthKey,
       timeStr: cairoNow.timeStr,
-      notes: clampStr(notes, VALIDATION.maxShortNotes),
+      notes: cleanNotes,
       recordedByUid: uid,
-      recordedByName: clampStr(activeOperator.name, VALIDATION.maxName),
+      recordedByName: recorderName,
       createdAt: serverTimestamp(),
     });
     try {
       await batch.commit();
+      void upsertSheetRowIfConnected(
+        'keys',
+        formatKeyRow({
+          ...key,
+          status: 'available',
+          currentHolder: '',
+          holderDepartment: '',
+          holderPhone: '',
+          checkedOutAt: '',
+          lastGate: cleanGate,
+          notes: cleanNotes,
+          updatedByUid: uid,
+        }),
+      );
+      void upsertSheetRowIfConnected(
+        'keyLogs',
+        formatKeyLogRow({
+          id: logId,
+          orgId: ORG_ID,
+          keyId: key.id,
+          keyCode: key.keyCode,
+          roomName: key.roomName,
+          action: 'return',
+          holderName: cleanHolder,
+          holderDepartment: cleanDept,
+          gate: cleanLogGate,
+          dateKey: cairoNow.dateKey,
+          monthKey: cairoNow.monthKey,
+          timeStr: cairoNow.timeStr,
+          notes: cleanNotes,
+          recordedByUid: uid,
+          recordedByName: recorderName,
+        }),
+      );
       pushToast('success', `تم استلام مفتاح ${key.keyCode} بنجاح`);
     } catch (err) {
       pushToast('error', 'تعذر استلام المفتاح');
@@ -1099,25 +2514,45 @@ export default function App() {
     gate: string;
     result: PatrolResult;
     notes: string;
+    timeStr?: string;
   }) => {
     if (!uid) return;
     const id = createSafeId('ptr');
+    const effectiveTime =
+      canEditTime && payload.timeStr && VALIDATION.timePattern.test(payload.timeStr)
+        ? payload.timeStr
+        : cairoNow.timeStr;
+    const patrolRecord: PatrolRound = {
+      id,
+      orgId: ORG_ID,
+      checkpoint: clampStr(payload.checkpoint, VALIDATION.maxName),
+      zone: clampStr(payload.zone, VALIDATION.maxDepartment),
+      inspectorName: clampStr(payload.inspectorName, VALIDATION.maxName),
+      gate: clampStr(payload.gate, VALIDATION.maxGate),
+      dateKey: cairoNow.dateKey,
+      monthKey: cairoNow.monthKey,
+      timeStr: effectiveTime,
+      result: payload.result,
+      notes: clampStr(payload.notes, VALIDATION.maxNotes),
+      recordedByUid: uid,
+    };
     try {
       await setDoc(doc(db, 'patrols', id), {
         orgId: ORG_ID,
-        checkpoint: clampStr(payload.checkpoint, VALIDATION.maxName),
-        zone: clampStr(payload.zone, VALIDATION.maxDepartment),
-        inspectorName: clampStr(payload.inspectorName, VALIDATION.maxName),
-        gate: clampStr(payload.gate, VALIDATION.maxGate),
-        dateKey: cairoNow.dateKey,
-        monthKey: cairoNow.monthKey,
-        timeStr: cairoNow.timeStr,
-        result: payload.result,
-        notes: clampStr(payload.notes, VALIDATION.maxNotes),
+        checkpoint: patrolRecord.checkpoint,
+        zone: patrolRecord.zone,
+        inspectorName: patrolRecord.inspectorName,
+        gate: patrolRecord.gate,
+        dateKey: patrolRecord.dateKey,
+        monthKey: patrolRecord.monthKey,
+        timeStr: patrolRecord.timeStr,
+        result: patrolRecord.result,
+        notes: patrolRecord.notes,
         recordedByUid: uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      void upsertSheetRowIfConnected('patrols', formatPatrolRow(patrolRecord));
       pushToast('success', 'تم توثيق الجولة الأمنية');
     } catch (err) {
       pushToast('error', 'تعذر حفظ الجولة');
@@ -1131,9 +2566,32 @@ export default function App() {
         result,
         updatedAt: serverTimestamp(),
       });
+      void upsertSheetRowIfConnected('patrols', formatPatrolRow({ ...patrol, result }));
       pushToast('success', 'تم تحديث حالة الجولة');
     } catch (err) {
       pushToast('error', 'تعذر تحديث الحالة');
+      handleFirestoreError(err, OperationType.UPDATE, `patrols/${patrol.id}`);
+    }
+  };
+
+  const handleUpdatePatrolTime = async (patrol: PatrolRound, timeStr: string) => {
+    if (!canEditTime) {
+      pushToast('error', 'تعديل الوقت متاح للمشرف وغرفة التحكم فقط');
+      return;
+    }
+    if (!VALIDATION.timePattern.test(timeStr)) {
+      pushToast('error', 'يرجى إدخال وقت صحيح');
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'patrols', patrol.id), {
+        timeStr,
+        updatedAt: serverTimestamp(),
+      });
+      void upsertSheetRowIfConnected('patrols', formatPatrolRow({ ...patrol, timeStr }));
+      pushToast('success', 'تم تعديل وقت الجولة الأمنية');
+    } catch (err) {
+      pushToast('error', 'تعذر تعديل وقت الجولة — تأكد من الصلاحيات وحاول مرة أخرى');
       handleFirestoreError(err, OperationType.UPDATE, `patrols/${patrol.id}`);
     }
   };
@@ -1157,33 +2615,529 @@ export default function App() {
   };
 
   // Incidents CRUD
+  // Gate Shift Custody CRUD (Cash, Packages, Temporary Items during gate duty)
+  const handleAddGateCustody = async (payload: {
+    custodyType: GateCustodyType;
+    description: string;
+    gate: string;
+    fromPerson: string;
+    notes: string;
+    receivedTime?: string;
+  }) => {
+    if (!uid) return;
+    const id = createSafeId('gcust');
+    const resolvedTime =
+      canEditTime && payload.receivedTime && VALIDATION.timePattern.test(payload.receivedTime)
+        ? payload.receivedTime
+        : cairoNow.timeStr;
+    const record: GateCustody = {
+      id,
+      orgId: ORG_ID,
+      custodyType: payload.custodyType,
+      description: clampStr(payload.description, VALIDATION.maxShortNotes),
+      gate: clampStr(payload.gate, VALIDATION.maxGate),
+      fromPerson: clampStr(payload.fromPerson, VALIDATION.maxName),
+      dateKey: cairoNow.dateKey,
+      monthKey: cairoNow.monthKey,
+      receivedTime: resolvedTime,
+      status: 'held',
+      deliveredTo: '',
+      deliveredDateKey: '',
+      deliveredTime: '',
+      notes: clampStr(payload.notes, VALIDATION.maxShortNotes),
+      deliveredNotes: '',
+      recordedByUid: uid,
+      recordedByName: clampStr(activeOperator.name, VALIDATION.maxName),
+    };
+    try {
+      await setDoc(doc(db, 'gate_custodies', id), {
+        orgId: ORG_ID,
+        custodyType: record.custodyType,
+        description: record.description,
+        gate: record.gate,
+        fromPerson: record.fromPerson,
+        dateKey: record.dateKey,
+        monthKey: record.monthKey,
+        receivedTime: record.receivedTime,
+        status: 'held',
+        deliveredTo: '',
+        deliveredDateKey: '',
+        deliveredTime: '',
+        notes: record.notes,
+        deliveredNotes: '',
+        recordedByUid: uid,
+        recordedByName: record.recordedByName,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void upsertSheetRowIfConnected('gateCustodies', formatGateCustodyRow(record));
+      pushToast('success', 'تم تسجيل استلام العهدة في أحوال البوابة');
+    } catch (err) {
+      pushToast('error', 'تعذر تسجيل العهدة');
+      handleFirestoreError(err, OperationType.CREATE, `gate_custodies/${id}`);
+    }
+  };
+
+  const handleDeliverGateCustody = async (
+    custody: GateCustody,
+    deliveredTo: string,
+    deliveredNotes: string,
+    deliveredTimeOverride?: string,
+  ) => {
+    const cleanRecipient = clampStr(deliveredTo, VALIDATION.maxName);
+    if (!cleanRecipient) return;
+    const resolvedTime =
+      canEditTime && deliveredTimeOverride && VALIDATION.timePattern.test(deliveredTimeOverride)
+        ? deliveredTimeOverride
+        : cairoNow.timeStr;
+    const cleanNotes = clampStr(deliveredNotes, VALIDATION.maxShortNotes);
+    const updated: GateCustody = {
+      ...custody,
+      status: 'handed_over',
+      deliveredTo: cleanRecipient,
+      deliveredDateKey: cairoNow.dateKey,
+      deliveredTime: resolvedTime,
+      deliveredNotes: cleanNotes,
+    };
+    try {
+      await updateDoc(doc(db, 'gate_custodies', custody.id), {
+        status: 'handed_over',
+        deliveredTo: cleanRecipient,
+        deliveredDateKey: updated.deliveredDateKey,
+        deliveredTime: resolvedTime,
+        deliveredNotes: cleanNotes,
+        updatedAt: serverTimestamp(),
+      });
+      void upsertSheetRowIfConnected('gateCustodies', formatGateCustodyRow(updated));
+      pushToast('success', `تم التسلم إلى ${cleanRecipient}`);
+    } catch (err) {
+      pushToast('error', 'تعذر تسجيل التسلم');
+      handleFirestoreError(err, OperationType.UPDATE, `gate_custodies/${custody.id}`);
+    }
+  };
+
+  const handleUpdateGateCustody = async (
+    custody: GateCustody,
+    patch: {
+      custodyType: GateCustodyType;
+      description: string;
+      fromPerson: string;
+      receivedTime: string;
+      deliveredTo: string;
+      deliveredTime: string;
+      notes: string;
+      deliveredNotes: string;
+    },
+  ) => {
+    if (!canEditTime) {
+      pushToast('error', 'التعديل متاح للمشرف وغرفة التحكم فقط');
+      return;
+    }
+    if (!VALIDATION.timePattern.test(patch.receivedTime)) return;
+    const cleanDeliveredTime =
+      patch.deliveredTime && VALIDATION.timePattern.test(patch.deliveredTime)
+        ? patch.deliveredTime
+        : '';
+    const cleanDeliveredTo = clampStr(patch.deliveredTo, VALIDATION.maxName);
+    const nextStatus: 'held' | 'handed_over' = cleanDeliveredTo ? 'handed_over' : 'held';
+    const nextDeliveredDateKey = cleanDeliveredTo ? custody.deliveredDateKey || cairoNow.dateKey : '';
+    const updated: GateCustody = {
+      ...custody,
+      custodyType: patch.custodyType,
+      description: clampStr(patch.description, VALIDATION.maxShortNotes),
+      fromPerson: clampStr(patch.fromPerson, VALIDATION.maxName),
+      receivedTime: patch.receivedTime,
+      deliveredTo: cleanDeliveredTo,
+      deliveredDateKey: nextDeliveredDateKey,
+      deliveredTime: cleanDeliveredTime,
+      notes: clampStr(patch.notes, VALIDATION.maxShortNotes),
+      deliveredNotes: clampStr(patch.deliveredNotes, VALIDATION.maxShortNotes),
+      status: nextStatus,
+    };
+    try {
+      await updateDoc(doc(db, 'gate_custodies', custody.id), {
+        custodyType: updated.custodyType,
+        description: updated.description,
+        fromPerson: updated.fromPerson,
+        receivedTime: updated.receivedTime,
+        deliveredTo: updated.deliveredTo,
+        deliveredDateKey: updated.deliveredDateKey,
+        deliveredTime: updated.deliveredTime,
+        notes: updated.notes,
+        deliveredNotes: updated.deliveredNotes,
+        status: updated.status,
+        updatedAt: serverTimestamp(),
+      });
+      void upsertSheetRowIfConnected('gateCustodies', formatGateCustodyRow(updated));
+      pushToast('success', 'تم تحديث سجل العهدة');
+    } catch (err) {
+      pushToast('error', 'تعذر تحديث سجل العهدة');
+      handleFirestoreError(err, OperationType.UPDATE, `gate_custodies/${custody.id}`);
+    }
+  };
+
+  const handleDeleteGateCustody = (custody: GateCustody) => {
+    setConfirmState({
+      open: true,
+      title: 'حذف سجل عهدة',
+      message: `هل تريد حذف العهدة «${custody.description}»؟`,
+      onConfirm: async () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        try {
+          await deleteDoc(doc(db, 'gate_custodies', custody.id));
+          pushToast('success', 'تم حذف سجل العهدة');
+        } catch (err) {
+          pushToast('error', 'تعذر حذف سجل العهدة');
+          handleFirestoreError(err, OperationType.DELETE, `gate_custodies/${custody.id}`);
+        }
+      },
+    });
+  };
+
+  // Gate Status & Shift Handover CRUD
+  const handleAddHandover = async (payload: {
+    gate: string;
+    shift: string;
+    gateCondition: GateCondition;
+    statusDetails: string;
+    handedOverBy: string;
+    receivedBy: string;
+    custodyItems: string;
+    durationNote?: string;
+    timeStr?: string;
+  }) => {
+    if (!uid) return;
+    const id = createSafeId('hnd');
+    const resolvedTime =
+      canEditTime && payload.timeStr && VALIDATION.timePattern.test(payload.timeStr)
+        ? payload.timeStr
+        : cairoNow.timeStr;
+    const handoverRecord: GateHandover = {
+      id,
+      orgId: ORG_ID,
+      gate: clampStr(payload.gate, VALIDATION.maxGate),
+      shift: clampStr(payload.shift, VALIDATION.maxShift),
+      dateKey: cairoNow.dateKey,
+      monthKey: cairoNow.monthKey,
+      timeStr: resolvedTime,
+      gateCondition: payload.gateCondition,
+      statusDetails: clampStr(payload.statusDetails, VALIDATION.maxDescription),
+      handedOverBy: clampStr(payload.handedOverBy, VALIDATION.maxName),
+      receivedBy: clampStr(payload.receivedBy, VALIDATION.maxName),
+      custodyItems: clampStr(payload.custodyItems, VALIDATION.maxShortNotes),
+      status: 'active',
+      endDateKey: '',
+      endTime: '',
+      durationNote: clampStr(payload.durationNote || '', VALIDATION.maxNotes),
+      reportedIncidentId: '',
+      recordedByUid: uid,
+      recordedByName: clampStr(activeOperator.name, VALIDATION.maxName),
+    };
+    try {
+      await setDoc(doc(db, 'gate_handovers', id), {
+        orgId: ORG_ID,
+        gate: handoverRecord.gate,
+        shift: handoverRecord.shift,
+        dateKey: handoverRecord.dateKey,
+        monthKey: handoverRecord.monthKey,
+        timeStr: handoverRecord.timeStr,
+        gateCondition: handoverRecord.gateCondition,
+        statusDetails: handoverRecord.statusDetails,
+        handedOverBy: handoverRecord.handedOverBy,
+        receivedBy: handoverRecord.receivedBy,
+        custodyItems: handoverRecord.custodyItems,
+        status: 'active',
+        endDateKey: '',
+        endTime: '',
+        durationNote: handoverRecord.durationNote,
+        reportedIncidentId: '',
+        recordedByUid: uid,
+        recordedByName: handoverRecord.recordedByName,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void upsertSheetRowIfConnected('handovers', formatGateHandoverRow(handoverRecord));
+      pushToast('success', 'تم تسجيل أحوال البوابة في سجل التسليم والتسلم');
+    } catch (err) {
+      pushToast('error', 'تعذر تسجيل أحوال البوابة');
+      handleFirestoreError(err, OperationType.CREATE, `gate_handovers/${id}`);
+    }
+  };
+
+  const handleEndHandover = async (
+    handover: GateHandover,
+    durationNote: string,
+    endTimeOverride?: string,
+  ) => {
+    const resolvedEndTime =
+      canEditTime && endTimeOverride && VALIDATION.timePattern.test(endTimeOverride)
+        ? endTimeOverride
+        : cairoNow.timeStr;
+    const cleanNote = clampStr(durationNote, VALIDATION.maxNotes);
+    const updated: GateHandover = {
+      ...handover,
+      status: 'ended',
+      endDateKey: cairoNow.dateKey,
+      endTime: resolvedEndTime,
+      durationNote: cleanNote,
+    };
+    try {
+      await updateDoc(doc(db, 'gate_handovers', handover.id), {
+        status: 'ended',
+        endDateKey: updated.endDateKey,
+        endTime: updated.endTime,
+        durationNote: updated.durationNote,
+        updatedAt: serverTimestamp(),
+      });
+      void upsertSheetRowIfConnected('handovers', formatGateHandoverRow(updated));
+      pushToast('success', `تم تسجيل الانتهاء الساعة ${resolvedEndTime}`);
+    } catch (err) {
+      pushToast('error', 'تعذر تسجيل الانتهاء');
+      handleFirestoreError(err, OperationType.UPDATE, `gate_handovers/${handover.id}`);
+    }
+  };
+
+  const handleUpdateHandoverDurationNote = async (
+    handover: GateHandover,
+    durationNote: string,
+  ) => {
+    const cleanNote = clampStr(durationNote, VALIDATION.maxNotes);
+    const updated: GateHandover = {
+      ...handover,
+      durationNote: cleanNote,
+    };
+    try {
+      await updateDoc(doc(db, 'gate_handovers', handover.id), {
+        durationNote: cleanNote,
+        updatedAt: serverTimestamp(),
+      });
+      void upsertSheetRowIfConnected('handovers', formatGateHandoverRow(updated));
+      pushToast('success', 'تم حفظ أحوال طول المدة');
+    } catch (err) {
+      pushToast('error', 'تعذر تحديث أحوال طول المدة');
+      handleFirestoreError(err, OperationType.UPDATE, `gate_handovers/${handover.id}`);
+    }
+  };
+
+  const handleReportHandoverIncident = async (
+    handover: GateHandover,
+    payload: {
+      title: string;
+      severity: IncidentSeverity;
+      description: string;
+      actionTaken: string;
+      photoFiles?: File[];
+    },
+  ) => {
+    if (!uid) return;
+    let photoUrls: string[] = [];
+    if (payload.photoFiles && payload.photoFiles.length > 0) {
+      try {
+        photoUrls = await uploadIncidentPhotosToDrive(payload.photoFiles, payload.title || 'بلاغ-بوابة');
+      } catch (err) {
+        pushToast(
+          'error',
+          err instanceof Error ? err.message : 'تعذر رفع صور البلاغ إلى Google Drive',
+        );
+        return;
+      }
+    }
+    const incId = createSafeId('inc');
+    const incidentRecord: IncidentReport = {
+      id: incId,
+      orgId: ORG_ID,
+      title: clampStr(payload.title, 140),
+      severity: payload.severity,
+      zone: clampStr(handover.gate, VALIDATION.maxDepartment),
+      dateKey: cairoNow.dateKey,
+      monthKey: cairoNow.monthKey,
+      timeStr: cairoNow.timeStr,
+      description: clampStr(payload.description, VALIDATION.maxDescription),
+      actionTaken: clampStr(payload.actionTaken, VALIDATION.maxActionTaken),
+      status: 'open',
+      ...(photoUrls.length > 0 ? { photoUrls } : {}),
+      recordedByUid: uid,
+      recordedByName: clampStr(activeOperator.name, VALIDATION.maxName),
+    };
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'incidents', incId), {
+        orgId: ORG_ID,
+        title: incidentRecord.title,
+        severity: incidentRecord.severity,
+        zone: incidentRecord.zone,
+        dateKey: incidentRecord.dateKey,
+        monthKey: incidentRecord.monthKey,
+        timeStr: incidentRecord.timeStr,
+        description: incidentRecord.description,
+        actionTaken: incidentRecord.actionTaken,
+        status: 'open',
+        ...(photoUrls.length > 0 ? { photoUrls } : {}),
+        recordedByUid: uid,
+        recordedByName: incidentRecord.recordedByName,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'gate_handovers', handover.id), {
+        reportedIncidentId: incId,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      void upsertSheetRowIfConnected('incidents', formatIncidentRow(incidentRecord));
+      void upsertSheetRowIfConnected(
+        'handovers',
+        formatGateHandoverRow({ ...handover, reportedIncidentId: incId }),
+      );
+      pushToast(
+        'success',
+        photoUrls.length > 0
+          ? `تم رفع البلاغ مع ${photoUrls.length} صور في سجل البلاغات وGoogle Drive`
+          : 'تم رفع البلاغ وحفظه في سجل البلاغات والحوادث',
+      );
+    } catch (err) {
+      pushToast('error', 'تعذر رفع البلاغ');
+      handleFirestoreError(err, OperationType.WRITE, `gate_handovers/${handover.id}`);
+    }
+  };
+
+  const handleUpdateHandover = async (
+    handover: GateHandover,
+    patch: {
+      timeStr: string;
+      gateCondition: GateCondition;
+      statusDetails: string;
+      handedOverBy: string;
+      receivedBy: string;
+      custodyItems: string;
+      durationNote: string;
+      endTime: string;
+    },
+  ) => {
+    if (!canEditTime) {
+      pushToast('error', 'التعديل متاح للمشرف وغرفة التحكم فقط');
+      return;
+    }
+    if (!VALIDATION.timePattern.test(patch.timeStr)) return;
+    const cleanEndTime =
+      patch.endTime && VALIDATION.timePattern.test(patch.endTime) ? patch.endTime : '';
+    const nextStatus: 'active' | 'ended' = cleanEndTime ? 'ended' : 'active';
+    const nextEndDateKey = cleanEndTime ? handover.endDateKey || cairoNow.dateKey : '';
+    const updated: GateHandover = {
+      ...handover,
+      timeStr: patch.timeStr,
+      gateCondition: patch.gateCondition,
+      statusDetails: clampStr(patch.statusDetails, VALIDATION.maxDescription),
+      handedOverBy: clampStr(patch.handedOverBy, VALIDATION.maxName),
+      receivedBy: clampStr(patch.receivedBy, VALIDATION.maxName),
+      custodyItems: clampStr(patch.custodyItems, VALIDATION.maxShortNotes),
+      durationNote: clampStr(patch.durationNote, VALIDATION.maxNotes),
+      endTime: cleanEndTime,
+      endDateKey: nextEndDateKey,
+      status: nextStatus,
+    };
+    try {
+      await updateDoc(doc(db, 'gate_handovers', handover.id), {
+        timeStr: updated.timeStr,
+        gateCondition: updated.gateCondition,
+        statusDetails: updated.statusDetails,
+        handedOverBy: updated.handedOverBy,
+        receivedBy: updated.receivedBy,
+        custodyItems: updated.custodyItems,
+        durationNote: updated.durationNote,
+        endTime: updated.endTime,
+        endDateKey: updated.endDateKey,
+        status: updated.status,
+        updatedAt: serverTimestamp(),
+      });
+      void upsertSheetRowIfConnected('handovers', formatGateHandoverRow(updated));
+      pushToast('success', 'تم تحديث سجل التسليم والتسلم');
+    } catch (err) {
+      pushToast('error', 'تعذر تحديث سجل التسليم والتسلم');
+      handleFirestoreError(err, OperationType.UPDATE, `gate_handovers/${handover.id}`);
+    }
+  };
+
+  const handleDeleteHandover = (handover: GateHandover) => {
+    setConfirmState({
+      open: true,
+      title: 'حذف سجل تسليم وتسلم',
+      message: `هل تريد حذف سجل أحوال البوابة «${handover.gate}» بتاريخ ${handover.dateKey}؟`,
+      onConfirm: async () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        try {
+          await deleteDoc(doc(db, 'gate_handovers', handover.id));
+          pushToast('success', 'تم حذف السجل');
+        } catch (err) {
+          pushToast('error', 'تعذر حذف السجل');
+          handleFirestoreError(err, OperationType.DELETE, `gate_handovers/${handover.id}`);
+        }
+      },
+    });
+  };
+
   const handleCreateIncident = async (payload: {
     title: string;
     severity: IncidentSeverity;
     zone: string;
     description: string;
     actionTaken: string;
+    photoFiles?: File[];
   }) => {
     if (!uid) return;
+    let photoUrls: string[] = [];
+    if (payload.photoFiles && payload.photoFiles.length > 0) {
+      try {
+        photoUrls = await uploadIncidentPhotosToDrive(payload.photoFiles, payload.title || 'بلاغ');
+      } catch (err) {
+        pushToast(
+          'error',
+          err instanceof Error ? err.message : 'تعذر رفع صور البلاغ إلى Google Drive',
+        );
+        return;
+      }
+    }
     const id = createSafeId('inc');
+    const incidentRecord: IncidentReport = {
+      id,
+      orgId: ORG_ID,
+      title: clampStr(payload.title, 140),
+      severity: payload.severity,
+      zone: clampStr(payload.zone, VALIDATION.maxDepartment),
+      dateKey: cairoNow.dateKey,
+      monthKey: cairoNow.monthKey,
+      timeStr: cairoNow.timeStr,
+      description: clampStr(payload.description, VALIDATION.maxDescription),
+      actionTaken: clampStr(payload.actionTaken, VALIDATION.maxActionTaken),
+      status: 'open',
+      ...(photoUrls.length > 0 ? { photoUrls } : {}),
+      recordedByUid: uid,
+      recordedByName: clampStr(activeOperator.name, VALIDATION.maxName),
+    };
     try {
       await setDoc(doc(db, 'incidents', id), {
         orgId: ORG_ID,
-        title: clampStr(payload.title, 140),
-        severity: payload.severity,
-        zone: clampStr(payload.zone, VALIDATION.maxDepartment),
-        dateKey: cairoNow.dateKey,
-        monthKey: cairoNow.monthKey,
-        timeStr: cairoNow.timeStr,
-        description: clampStr(payload.description, VALIDATION.maxDescription),
-        actionTaken: clampStr(payload.actionTaken, VALIDATION.maxActionTaken),
+        title: incidentRecord.title,
+        severity: incidentRecord.severity,
+        zone: incidentRecord.zone,
+        dateKey: incidentRecord.dateKey,
+        monthKey: incidentRecord.monthKey,
+        timeStr: incidentRecord.timeStr,
+        description: incidentRecord.description,
+        actionTaken: incidentRecord.actionTaken,
         status: 'open',
+        ...(photoUrls.length > 0 ? { photoUrls } : {}),
         recordedByUid: uid,
-        recordedByName: clampStr(activeOperator.name, VALIDATION.maxName),
+        recordedByName: incidentRecord.recordedByName,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      pushToast('success', 'تم تسجيل بلاغ الوردية');
+      void upsertSheetRowIfConnected('incidents', formatIncidentRow(incidentRecord));
+      pushToast(
+        'success',
+        photoUrls.length > 0
+          ? `تم تسجيل بلاغ الوردية مع ${photoUrls.length} صور`
+          : 'تم تسجيل بلاغ الوردية',
+      );
     } catch (err) {
       pushToast('error', 'تعذر تسجيل البلاغ');
       handleFirestoreError(err, OperationType.CREATE, `incidents/${id}`);
@@ -1191,12 +3145,17 @@ export default function App() {
   };
 
   const handleResolveIncident = async (incident: IncidentReport) => {
+    const nextAction = incident.actionTaken || `تم الإغلاق بواسطة ${activeOperator.name}`;
     try {
       await updateDoc(doc(db, 'incidents', incident.id), {
         status: 'resolved',
-        actionTaken: incident.actionTaken || `تم الإغلاق بواسطة ${activeOperator.name}`,
+        actionTaken: nextAction,
         updatedAt: serverTimestamp(),
       });
+      void upsertSheetRowIfConnected(
+        'incidents',
+        formatIncidentRow({ ...incident, status: 'resolved', actionTaken: nextAction }),
+      );
       pushToast('success', 'تم إغلاق البلاغ');
     } catch (err) {
       pushToast('error', 'تعذر إغلاق البلاغ');
@@ -1406,20 +3365,243 @@ export default function App() {
     });
   };
 
+  // Saved Official Security Reports & Personal Exit Permits CRUD
+  const handleSaveOfficialReport = async (payload: {
+    id?: string;
+    reportType: OfficialReportType;
+    docNumber: string;
+    docDate: string;
+    docDay: string;
+    docTime: string;
+    officerName: string;
+    partyPrimary: string;
+    partySecondary: string;
+    partyTertiary: string;
+    detailPrimary: string;
+    detailSecondary: string;
+    detailTertiary: string;
+    notes: string;
+    items: OfficialReportItem[];
+  }): Promise<string | null> => {
+    if (!uid) return null;
+
+    const cleanItems = payload.items
+      .filter((item) =>
+        [item.code, item.name, item.spec, item.unit, item.qty, item.notes].some((v) => v.trim()),
+      )
+      .slice(0, 40)
+      .map((item) => ({
+        code: clampStr(item.code, 40),
+        name: clampStr(item.name, 160),
+        spec: clampStr(item.spec, 200),
+        unit: clampStr(item.unit, 40),
+        qty: clampStr(item.qty, 40),
+        notes: clampStr(item.notes, 200),
+      }));
+
+    const cleanDocDate =
+      payload.docDate && VALIDATION.dateKeyPattern.test(payload.docDate) ? payload.docDate : '';
+    const cleanDocTime =
+      payload.docTime && VALIDATION.timePattern.test(payload.docTime) ? payload.docTime : '';
+
+    const sharedFields = {
+      docNumber: clampStr(payload.docNumber, 40),
+      docDate: cleanDocDate,
+      docDay: clampStr(payload.docDay, 30),
+      docTime: cleanDocTime,
+      officerName: clampStr(payload.officerName, VALIDATION.maxName),
+      partyPrimary: clampStr(payload.partyPrimary, VALIDATION.maxName),
+      partySecondary: clampStr(payload.partySecondary, VALIDATION.maxName),
+      partyTertiary: clampStr(payload.partyTertiary, VALIDATION.maxName),
+      detailPrimary: clampStr(payload.detailPrimary, 200),
+      detailSecondary: clampStr(payload.detailSecondary, 200),
+      detailTertiary: clampStr(payload.detailTertiary, 300),
+      notes: clampStr(payload.notes, 1200),
+      items: cleanItems,
+      updatedAt: serverTimestamp(),
+    };
+
+    const { updatedAt: _ignoredUpdatedAt, ...sheetFields } = sharedFields;
+    void _ignoredUpdatedAt;
+
+    if (payload.id) {
+      try {
+        await updateDoc(doc(db, 'official_reports', payload.id), sharedFields);
+        const existing = officialReports.find((r) => r.id === payload.id);
+        void upsertSheetRowIfConnected(
+          'officialReports',
+          formatOfficialReportRow({
+            id: payload.id,
+            orgId: existing?.orgId || ORG_ID,
+            reportType: existing?.reportType || payload.reportType,
+            dateKey: existing?.dateKey || cleanDocDate || cairoNow.dateKey,
+            monthKey: existing?.monthKey || (cleanDocDate || cairoNow.dateKey).slice(0, 7),
+            ...sheetFields,
+            recordedByUid: existing?.recordedByUid || uid,
+            recordedByName: existing?.recordedByName || clampStr(activeOperator.name, VALIDATION.maxName),
+          }),
+        );
+        pushToast('success', 'تم تحديث المحضر المحفوظ بنجاح');
+        return payload.id;
+      } catch (err) {
+        pushToast('error', 'تعذر تحديث المحضر — تأكد من الصلاحيات وحاول مرة أخرى');
+        handleFirestoreError(err, OperationType.UPDATE, `official_reports/${payload.id}`);
+      }
+    }
+
+    const id = createSafeId('rep');
+    const dateKey = cleanDocDate || cairoNow.dateKey;
+    const monthKey = dateKey.slice(0, 7);
+    const recordedByName = clampStr(activeOperator.name, VALIDATION.maxName);
+    try {
+      await setDoc(doc(db, 'official_reports', id), {
+        orgId: ORG_ID,
+        reportType: payload.reportType,
+        dateKey,
+        monthKey,
+        ...sharedFields,
+        recordedByUid: uid,
+        recordedByName,
+        createdAt: serverTimestamp(),
+      });
+      void upsertSheetRowIfConnected(
+        'officialReports',
+        formatOfficialReportRow({
+          id,
+          orgId: ORG_ID,
+          reportType: payload.reportType,
+          dateKey,
+          monthKey,
+          ...sheetFields,
+          recordedByUid: uid,
+          recordedByName,
+        }),
+      );
+      pushToast('success', 'تم حفظ المحضر في السجل السحابي بنجاح');
+      return id;
+    } catch (err) {
+      pushToast('error', 'تعذر حفظ المحضر — حاول مرة أخرى');
+      handleFirestoreError(err, OperationType.CREATE, `official_reports/${id}`);
+    }
+  };
+
+  const handleDeleteOfficialReport = (report: OfficialReport) => {
+    setConfirmState({
+      open: true,
+      title: 'حذف محضر محفوظ',
+      message: `هل تريد حذف المحضر رقم "${report.docNumber || report.id}" نهائياً من السجل؟`,
+      onConfirm: async () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        try {
+          await deleteDoc(doc(db, 'official_reports', report.id));
+          pushToast('success', 'تم حذف المحضر المحفوظ');
+        } catch (err) {
+          pushToast('error', 'تعذر حذف المحضر');
+          handleFirestoreError(err, OperationType.DELETE, `official_reports/${report.id}`);
+        }
+      },
+    });
+  };
+
+  // Google Sheets Full Sync (explicit confirmation before overwriting tabs)
+  const handleSyncAllSheets = () => {
+    setConfirmState({
+      open: true,
+      title: 'مزامنة جميع السجلات مع Google Sheets',
+      message:
+        'سيتم إنشاء أو تحديث ملف «SCHUTZ SECURITY - السجل الكامل» وتقسيم كل البيانات في 15 ورقة مستقلة (بما فيها حركة وسفر المقيمين). هل تريد المتابعة؟',
+      onConfirm: async () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        setSheetsSyncing(true);
+        try {
+          const res = await syncAllToGoogleSheets({
+            attendance,
+            permits,
+            keys,
+            keyLogs,
+            patrols,
+            handovers,
+            gateCustodies,
+            incidents,
+            officialReports,
+            roster,
+            regularVisitors,
+            residents,
+            residentLogs,
+          });
+          setSheetUrl(res.spreadsheetUrl);
+          pushToast('success', `تمت مزامنة ${res.totalRows} سجل في 15 ورقة داخل Google Sheets`);
+        } catch (err) {
+          pushToast(
+            'error',
+            err instanceof Error ? err.message : 'تعذر المزامنة مع Google Sheets',
+          );
+        } finally {
+          setSheetsSyncing(false);
+        }
+      },
+    });
+  };
+
+  // Live separated tab counts for Google Sheets modal
+  const sheetsCounts = useMemo(
+    () => ({
+      staffAttendance: attendance.filter((a) => !isWorkerRoleType(a.roleType)).length,
+      workerAttendance: attendance.filter((a) => isWorkerRoleType(a.roleType)).length,
+      permits: permits.length,
+      keys: keys.length,
+      keyLogs: keyLogs.length,
+      patrols: patrols.length,
+      handovers: handovers.length,
+      gateCustodies: gateCustodies.length,
+      incidents: incidents.length,
+      officialReports: officialReports.length,
+      staffRoster: roster.filter((r) => r.group !== 'worker').length,
+      workerRoster: roster.filter((r) => r.group === 'worker').length,
+      regularVisitors: regularVisitors.length,
+      residents: residents.length,
+      residentLogs: residentLogs.length,
+    }),
+    [attendance, permits, keys, keyLogs, patrols, handovers, gateCustodies, incidents, officialReports, roster, regularVisitors, residents, residentLogs],
+  );
+
   // Live badge counters
+  const isStudentExit = (p: GatePermit) =>
+    p.category === 'exit_permit' &&
+    (p.badgeNumber.startsWith('STU-') || p.idNumber.startsWith('stu_'));
   const todayAttCount = attendance.filter((a) => a.dateKey === cairoNow.dateKey).length;
-  const insideGatesCount = permits.filter((p) => p.status === 'inside').length;
+  const insideVisitsCount = permits.filter(
+    (p) => p.status === 'inside' && p.category !== 'vehicle' && !isStudentExit(p),
+  ).length;
+  const todayStudentExitsCount = permits.filter(
+    (p) => isStudentExit(p) && p.dateKey === cairoNow.dateKey,
+  ).length;
+  const insideVehiclesCount = permits.filter((p) => p.status === 'inside' && p.category === 'vehicle').length;
   const outKeysCount = keys.filter((k) => k.status === 'checked_out').length;
+  const openIncidentsCount = incidents.filter((i) => i.status === 'open').length;
 
   // WhatsApp Shift Summary Text
   const whatsAppSummary = useMemo(() => {
     const todayAtt = attendance.filter((a) => a.dateKey === cairoNow.dateKey);
     const lateCount = todayAtt.filter((a) => a.isLate).length;
     const workersIn = permits.filter((p) => p.category === 'worker' && p.status === 'inside');
-    const visitorsIn = permits.filter((p) => p.category !== 'worker' && p.status === 'inside');
+    const visitorsIn = permits.filter(
+      (p) => p.category !== 'worker' && p.category !== 'vehicle' && !isStudentExit(p) && p.status === 'inside',
+    );
+    const vehiclesIn = permits.filter((p) => p.category === 'vehicle' && p.status === 'inside');
     const todayPatrols = patrols.filter((p) => p.dateKey === cairoNow.dateKey);
     const openInc = incidents.filter((i) => i.status === 'open');
     const outKeys = keys.filter((k) => k.status === 'checked_out');
+
+    const criticalOpen = openInc.filter((i) => i.severity === 'critical');
+
+    const incidentLines = openInc.flatMap((i) => {
+      const photos = i.photoUrls || [];
+      const sevLabel = i.severity === 'critical' ? '🚨 قصوى' : i.severity === 'high' ? 'عاجلة' : i.severity === 'medium' ? 'متوسطة' : 'منخفضة';
+      const head = `  • [${sevLabel}] ${i.title}`;
+      if (photos.length === 0) return [head];
+      return [head, ...photos.map((url, idx) => `    📸 صورة ${idx + 1}: ${url}`)];
+    });
 
     return [
       `🛡️ تقرير أمن مدرسة شودس الأمريكية (SCHUTZ SECURITY M D T)`,
@@ -1428,20 +3610,53 @@ export default function App() {
       `━━━━━━━━━━━━━━`,
       `✅ حضور اليوم: ${todayAtt.length} (متأخرون: ${lateCount})`,
       `👷 عمال ومقاولون بالداخل: ${workersIn.length}`,
-      `🚗 زوار ومركبات بالداخل: ${visitorsIn.length}`,
+      `👥 زوار بالداخل: ${visitorsIn.length}`,
+      `🚗 سيارات بالخارج (في مشوار): ${vehiclesIn.length}`,
       `🔑 مفاتيح مصروفة (عهدة): ${outKeys.length}/${keys.length}`,
       `🚓 جولات تفقد اليوم: ${todayPatrols.length}`,
-      `⚠️ بلاغات مفتوحة: ${openInc.length}`,
+      `⚠️ بلاغات مفتوحة: ${openInc.length}${criticalOpen.length > 0 ? ` (منها ${criticalOpen.length} أهمية قصوى 🚨)` : ''}`,
       outKeys.length > 0
         ? `— مفاتيح بالخارج: ${outKeys.map((k) => `${k.keyCode} (${k.currentHolder})`).join('، ')}`
         : '',
-      openInc.length > 0
-        ? `— بلاغات تحتاج متابعة: ${openInc.map((i) => i.title).join('، ')}`
-        : '',
+      ...(openInc.length > 0 ? ['— البلاغات المفتوحة:', ...incidentLines] : []),
     ]
       .filter(Boolean)
       .join('\n');
   }, [attendance, permits, patrols, incidents, keys, cairoNow, activeOperator]);
+
+  const activityEntries = useMemo(
+    () =>
+      buildActivityLogEntries({
+        attendance,
+        permits,
+        keyLogs,
+        patrols,
+        handovers,
+        gateCustodies,
+        incidents,
+        securityShifts,
+        residentLogs,
+        officialReports,
+        studentOverrides,
+      }),
+    [
+      attendance,
+      permits,
+      keyLogs,
+      patrols,
+      handovers,
+      gateCustodies,
+      incidents,
+      securityShifts,
+      residentLogs,
+      officialReports,
+      studentOverrides,
+    ],
+  );
+  const todayActivityCount = useMemo(
+    () => activityEntries.filter((e) => e.dateKey === cairoNow.dateKey).length,
+    [activityEntries, cairoNow.dateKey],
+  );
 
   // Loading state while auth initializes
   if (!authReady || (user && !accessChecked)) {
@@ -1450,13 +3665,28 @@ export default function App() {
         <div className="w-16 h-16 rounded-2xl bg-white border border-sky-400/40 p-1.5 overflow-hidden shadow-lg animate-pulse">
           <SchutzLogo />
         </div>
-        <p className="text-xs font-semibold text-teal-300">جاري تحميل SCHUTZ SECURITY M D T...</p>
+        <p className="text-xs font-semibold text-teal-300">
+          {tr('جاري تحميل SCHUTZ SECURITY M D T...', 'Loading SCHUTZ SECURITY M D T...')}
+        </p>
       </div>
     );
   }
 
-  // Show Login or Pending Approval screen
-  if (!user || !isAuthorized) {
+  const needsGateEntry =
+    !gateSession || (gateSession.stationId === 'control_room' && !canAccessControlRoom);
+
+  // Show Name + Gate Login (or Pending Approval / Gate Picker screen)
+  if (!user || !isAuthorized || needsGateEntry) {
+    const memberGateText = memberProfile?.gate || '';
+    const inferredMemberStation: StationId =
+      memberGateText.includes('الحضانة')
+        ? 'nursery_gate'
+        : memberGateText.includes('العمال')
+          ? 'workers_gate'
+          : memberGateText.includes('الجراج')
+            ? 'garage_gate'
+            : 'main_gate';
+
     return (
       <>
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
@@ -1465,7 +3695,16 @@ export default function App() {
           signingIn={signingIn}
           authError={authError}
           pendingUser={user && !isAuthorized ? user : null}
-          onGoogleSignIn={handleGoogleSignIn}
+          signedInUser={user && isAuthorized ? user : null}
+          canAccessControlRoom={canAccessControlRoom}
+          defaultName={gateSession?.name || memberProfile?.displayName || ''}
+          defaultStation={
+            gateSession?.stationId && (gateSession.stationId !== 'control_room' || canAccessControlRoom)
+              ? gateSession.stationId
+              : inferredMemberStation
+          }
+          suggestedNames={teamProfiles.map((tp) => tp.fullName)}
+          onEnterGate={handleEnterGate}
           onSignOut={handleSignOut}
           onCopyUid={handleCopyText}
         />
@@ -1473,23 +3712,169 @@ export default function App() {
     );
   }
 
-  const navItems: Array<{
+  const isLockedToSingleGate = gateSession.stationId !== 'control_room';
+
+  interface StationTool {
     id: AppTab;
+    key: string;
     label: string;
     icon: typeof LayoutDashboard;
     badge?: number;
     amber?: boolean;
-  }> = [
-    { id: 'dashboard', label: 'لوحة القيادة', icon: LayoutDashboard },
-    { id: 'attendance', label: 'الحضور والانصراف', icon: UserCheck, badge: todayAttCount },
-    { id: 'permits_gates', label: 'التصاريح وحركة البوابات', icon: Car, badge: insideGatesCount },
-    { id: 'keys_patrols', label: 'عهدة المفاتيح والتفقدات', icon: KeyRound, badge: outKeysCount },
-    { id: 'forms_print', label: 'النماذج الرسمية والطباعة', icon: Printer },
-    { id: 'archive', label: 'الأرشيف الشهري', icon: Archive },
-  ];
-  if (isAdmin) {
-    navItems.push({ id: 'admin', label: 'إدارة الفريق والإعدادات', icon: Settings, amber: true });
   }
+
+  interface GateStation {
+    id: StationId;
+    label: string;
+    shortDesc: string;
+    icon: typeof LayoutDashboard;
+    accentActive: string;
+    items: StationTool[];
+  }
+
+  const securityOnDutyCount = securityShifts.filter((s) => s.status === 'on_duty').length;
+  const residentsOutCount = residentLogs.filter((l) => l.status === 'out').length;
+  const workersInsideCount = permits.filter((p) => p.status === 'inside' && p.category === 'worker').length;
+  const visitorsInsideCount = permits.filter(
+    (p) => p.status === 'inside' && p.category === 'visitor',
+  ).length;
+
+  const stations: GateStation[] = [
+    {
+      id: 'main_gate',
+      label: tr('البوابة الرئيسية', 'Main Gate'),
+      shortDesc: tr('موظفين · طلاب · أحوال · زائرين', 'Staff · Students · Status · Visitors'),
+      icon: ShieldCheck,
+      accentActive: 'bg-sky-500 text-slate-950',
+      items: [
+        { id: 'attendance', key: 'main_att', label: tr('تسجيل الموظفين', 'Staff Check-in'), icon: UserCheck, badge: todayAttCount },
+        { id: 'students', key: 'main_stu', label: tr('الطلاب (متأخرين / خروج مبكر)', 'Students (Late / Early Exit)'), icon: GraduationCap, badge: todayStudentExitsCount },
+        { id: 'handover', key: 'main_hnd', label: tr('أحوال البوابة', 'Gate Status'), icon: ArrowLeftRight },
+        { id: 'permits_gates', key: 'main_vis', label: tr('تسجيل الزائرين', 'Visitors'), icon: Car, badge: visitorsInsideCount },
+      ],
+    },
+    {
+      id: 'nursery_gate',
+      label: tr('بوابة الحضانة 2', 'Nursery Gate 2'),
+      shortDesc: tr('موظفين · بلاغات', 'Staff · Incidents'),
+      icon: Users,
+      accentActive: 'bg-pink-400 text-slate-950',
+      items: [
+        { id: 'attendance', key: 'nur_att', label: tr('تسجيل الموظفين', 'Staff Check-in'), icon: UserCheck, badge: todayAttCount },
+        { id: 'keys_patrols', key: 'nur_inc', label: tr('البلاغات والتفقدات', 'Incidents & Patrols'), icon: ClipboardCheck, badge: openIncidentsCount },
+      ],
+    },
+    {
+      id: 'workers_gate',
+      label: tr('بوابة العمال', 'Workers Gate'),
+      shortDesc: tr('موظفين · عمال · محاضر · مفاتيح · بلاغات', 'Staff · Workers · Reports · Keys · Incidents'),
+      icon: HardHat,
+      accentActive: 'bg-amber-400 text-slate-950',
+      items: [
+        { id: 'attendance', key: 'wrk_att', label: tr('تسجيل الموظفين', 'Staff Check-in'), icon: UserCheck, badge: todayAttCount },
+        { id: 'permits_gates', key: 'wrk_wrk', label: tr('العمال', 'Workers'), icon: HardHat, badge: workersInsideCount },
+        { id: 'forms_print', key: 'wrk_frm', label: tr('المحاضر والطباعة', 'Reports & Print'), icon: Printer },
+        { id: 'handover', key: 'wrk_key', label: tr('المفاتيح', 'Keys'), icon: KeyRound, badge: outKeysCount },
+        { id: 'keys_patrols', key: 'wrk_inc', label: tr('البلاغات والتفقدات', 'Incidents & Patrols'), icon: ClipboardCheck, badge: openIncidentsCount },
+      ],
+    },
+    {
+      id: 'garage_gate',
+      label: tr('بوابة الجراج', 'Garage Gate'),
+      shortDesc: tr('موظفين · سيارات · زوار · بلاغات', 'Staff · Vehicles · Visitors · Incidents'),
+      icon: CarFront,
+      accentActive: 'bg-emerald-500 text-slate-950',
+      items: [
+        { id: 'attendance', key: 'gar_att', label: tr('تسجيل الموظفين', 'Staff Check-in'), icon: UserCheck, badge: todayAttCount },
+        { id: 'vehicles', key: 'gar_veh', label: tr('السيارات', 'Vehicles'), icon: CarFront, badge: insideVehiclesCount },
+        { id: 'permits_gates', key: 'gar_vis', label: tr('الزوار', 'Visitors'), icon: Car, badge: visitorsInsideCount },
+        { id: 'keys_patrols', key: 'gar_inc', label: tr('البلاغات والتفقدات', 'Incidents & Patrols'), icon: ClipboardCheck, badge: openIncidentsCount },
+      ],
+    },
+    {
+      id: 'control_room',
+      label: tr('غرفة التحكم', 'Control Room'),
+      shortDesc: tr('كل النظام بالكامل', 'Full System'),
+      icon: Radio,
+      accentActive: 'bg-teal-400 text-slate-950',
+      items: [
+        { id: 'dashboard', key: 'ctl_dsh', label: tr('لوحة القيادة', 'Dashboard'), icon: LayoutDashboard },
+        { id: 'attendance', key: 'ctl_att', label: tr('الموظفين', 'Staff'), icon: UserCheck, badge: todayAttCount },
+        { id: 'students', key: 'ctl_stu', label: tr('الطلاب', 'Students'), icon: GraduationCap, badge: todayStudentExitsCount },
+        { id: 'security_service', key: 'ctl_sec', label: tr('الأمن والشرطة', 'Security & Police'), icon: ShieldCheck, badge: securityOnDutyCount },
+        { id: 'permits_gates', key: 'ctl_vis', label: tr('الزوار والعمال', 'Visitors & Workers'), icon: Car, badge: insideVisitsCount },
+        { id: 'vehicles', key: 'ctl_veh', label: tr('السيارات', 'Vehicles'), icon: CarFront, badge: insideVehiclesCount },
+        { id: 'residents', key: 'ctl_res', label: tr('المقيمين', 'Residents'), icon: Home, badge: residentsOutCount },
+        { id: 'handover', key: 'ctl_hnd', label: tr('الأحوال والمفاتيح', 'Status & Keys'), icon: ArrowLeftRight, badge: outKeysCount },
+        { id: 'keys_patrols', key: 'ctl_inc', label: tr('البلاغات والتفقدات', 'Incidents & Patrols'), icon: ClipboardCheck, badge: openIncidentsCount },
+        { id: 'forms_print', key: 'ctl_frm', label: tr('المحاضر والطباعة', 'Reports & Print'), icon: Printer },
+        { id: 'activity_log', key: 'ctl_log', label: tr('سجل التسجيل', 'Activity Log'), icon: History, badge: todayActivityCount },
+        { id: 'archive', key: 'ctl_arc', label: tr('الأرشيف', 'Archive'), icon: Archive },
+        ...(isAdmin
+          ? [{ id: 'admin' as AppTab, key: 'ctl_adm', label: tr('الإعدادات', 'Settings'), icon: Settings, amber: true }]
+          : []),
+      ],
+    },
+  ];
+
+  const effectiveStationId: StationId = isLockedToSingleGate
+    ? gateSession.stationId
+    : activeStation;
+
+  const currentStation =
+    stations.find((s) => s.id === effectiveStationId) ?? stations[stations.length - 1];
+
+  const persistStation = (stationId: StationId) => {
+    if (isLockedToSingleGate) return;
+    setActiveStation(stationId);
+    try {
+      localStorage.setItem('schutz_active_station', stationId);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleSelectStation = (station: GateStation) => {
+    if (isLockedToSingleGate) return;
+    persistStation(station.id);
+    const remembered = lastTabByGroup[station.id];
+    const valid = remembered && station.items.some((i) => i.id === remembered);
+    setActiveTab(valid ? remembered : station.items[0].id);
+  };
+
+  const navigateToTab = (tab: AppTab, stationOverride?: StationId) => {
+    if (isLockedToSingleGate) {
+      if (currentStation.items.some((i) => i.id === tab)) {
+        setActiveTab(tab);
+        setLastTabByGroup((prev) => ({ ...prev, [currentStation.id]: tab }));
+      } else {
+        setActiveTab(currentStation.items[0].id);
+      }
+      return;
+    }
+    if (stationOverride) {
+      persistStation(stationOverride);
+      setActiveTab(tab);
+      setLastTabByGroup((prev) => ({ ...prev, [stationOverride]: tab }));
+      return;
+    }
+    setActiveTab(tab);
+    if (currentStation.items.some((i) => i.id === tab)) {
+      setLastTabByGroup((prev) => ({ ...prev, [currentStation.id]: tab }));
+    } else {
+      persistStation('control_room');
+      setLastTabByGroup((prev) => ({ ...prev, control_room: tab }));
+    }
+  };
+
+  const permitsInitialCategory: PermitCategory =
+    effectiveStationId === 'workers_gate' ? 'worker' : 'visitor';
+  const handoverFocusMode: 'all' | 'keys_only' | 'handover_only' =
+    effectiveStationId === 'workers_gate'
+      ? 'keys_only'
+      : effectiveStationId === 'main_gate'
+        ? 'handover_only'
+        : 'all';
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -1503,11 +3888,22 @@ export default function App() {
       />
       <WhatsAppModal
         open={waOpen}
-        title="ملخص الوردية للواتساب"
+        title={tr('ملخص الوردية للواتساب', 'Shift WhatsApp Summary')}
         message={whatsAppSummary}
         phone={settings.whatsappNumber}
         onCopy={() => handleCopyText(whatsAppSummary)}
         onClose={() => setWaOpen(false)}
+      />
+      <GoogleSheetsModal
+        open={sheetsModalOpen}
+        syncing={sheetsSyncing}
+        sheetUrl={sheetUrl}
+        connected={Boolean(getCachedDriveToken())}
+        counts={sheetsCounts}
+        onSyncAll={handleSyncAllSheets}
+        onSheetLinkChanged={setSheetUrl}
+        onNotify={pushToast}
+        onClose={() => setSheetsModalOpen(false)}
       />
 
       {/* Sticky Header & Navigation */}
@@ -1525,43 +3921,47 @@ export default function App() {
                 </h1>
               </div>
               <p className="text-[11px] text-slate-400 hidden sm:block">
-                {settings.schoolNameEn} — غرفة العمليات والأمن
+                {settings.schoolNameEn} — {tr('غرفة العمليات والأمن', 'Operations & Security Control')}
               </p>
             </div>
           </div>
 
           {/* Live Cairo Clock */}
           <div className="flex items-center gap-3 bg-slate-950/85 px-4 py-1.5 rounded-2xl border border-slate-700/70">
-            <div className="text-left">
+            <div className={isEn ? 'text-left' : 'text-left'}>
               <div className="font-mono tabular-nums text-base sm:text-lg font-bold text-teal-400 leading-none">
                 {cairoNow.clockStr}
               </div>
               <div className="text-[10px] text-slate-400 mt-1 whitespace-nowrap">
-                {cairoNow.displayDateAr}
+                {isEn
+                  ? new Date().toLocaleDateString('en-US', {
+                      weekday: 'short',
+                      year: 'numeric',
+                      month: 'short',
+                      day: 'numeric',
+                      timeZone: 'Africa/Cairo',
+                    })
+                  : cairoNow.displayDateAr}
               </div>
             </div>
             <Clock className="w-5 h-5 text-slate-400 hidden sm:block" />
           </div>
 
-          {/* Operator Switcher & Logout */}
-          <div className="flex items-center gap-2 sm:gap-3">
-            <div className="text-right hidden sm:block">
-              <div className="flex items-center justify-end gap-1.5">
-                {teamProfiles.length > 0 ? (
+          {/* Operator Switcher, Language Toggle & Switch Gate */}
+          <div className="flex items-center gap-2 sm:gap-2.5">
+            <div className={`${isEn ? 'text-left' : 'text-right'} hidden sm:block`}>
+              <div className={`flex items-center ${isEn ? 'justify-start' : 'justify-end'} gap-1.5`}>
+                {!isLockedToSingleGate && teamProfiles.length > 0 ? (
                   <select
-                    aria-label="تبديل الضابط المناوب"
+                    aria-label={tr('تبديل الضابط المناوب', 'Switch active operator')}
                     value={selectedProfileId}
                     onChange={(e) => setSelectedProfileId(e.target.value)}
                     className="bg-slate-950/90 border border-slate-700 focus:border-teal-400 rounded-lg px-2 py-1 text-xs font-bold text-white outline-none max-w-[160px]"
                   >
-                    <option value="">
-                      {user.email?.toLowerCase() === CONTROL_ROOM_EMAIL.toLowerCase()
-                        ? 'غرفة التحكم'
-                        : user.displayName || 'حساب الدخول الحالي'}
-                    </option>
+                    <option value="">{gateSession.name}</option>
                     {teamProfiles.map((tp) => (
                       <option key={tp.id} value={tp.id}>
-                        {tp.fullName} — {tp.gate}
+                        {tp.fullName} — {translateGateName(tp.gate, isEn)}
                       </option>
                     ))}
                   </select>
@@ -1572,57 +3972,115 @@ export default function App() {
                 )}
               </div>
               <p className="text-[11px] text-slate-400 mt-0.5">
-                {activeOperator.roleLabel} · {activeOperator.gate}
+                {translateRoleLabel(activeOperator.roleLabel, isEn)} · {translateGateName(activeOperator.gate, isEn)}
               </p>
             </div>
+            <LanguageToggle />
+            {!isLockedToSingleGate && (
+              <button
+                type="button"
+                onClick={() => setSheetsModalOpen(true)}
+                className="p-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 transition flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
+                title={tr('الربط والمزامنة مع Google Sheets', 'Google Sheets Sync')}
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span className="hidden lg:inline">Google Sheets</span>
+                {Boolean(getCachedDriveToken()) && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+                )}
+              </button>
+            )}
             <button
               type="button"
-              onClick={handleSignOut}
-              className="p-2.5 rounded-xl bg-red-500/15 hover:bg-red-500/30 text-red-400 border border-red-500/30 transition flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
-              title="تسجيل الخروج"
+              onClick={handleSwitchGate}
+              className="p-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 transition flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
+              title={tr('تغيير الاسم أو البوابة', 'Switch Name or Gate')}
             >
               <LogOut className="w-4 h-4" />
-              <span className="hidden md:inline">خروج</span>
+              <span className="hidden md:inline">{tr('تغيير البوابة', 'Switch Gate')}</span>
             </button>
           </div>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="max-w-7xl mx-auto px-4 pb-2 overflow-x-auto">
-          <nav className="flex items-center gap-1.5 min-w-max">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap shrink-0 cursor-pointer ${
-                    isActive
-                      ? item.amber
-                        ? 'bg-amber-400 text-slate-950'
-                        : 'bg-teal-500 text-slate-950'
-                      : item.amber
-                        ? 'text-amber-300 hover:bg-slate-800 border border-amber-500/25'
-                        : 'text-slate-300 hover:bg-slate-800'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                  <span>{item.label}</span>
-                  {typeof item.badge === 'number' && (
-                    <span
-                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums ${
-                        isActive ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-slate-300'
+        {/* Gate Station Switcher (Control Room only) or Locked Assigned Gate Header */}
+        <div className="max-w-7xl mx-auto px-4 pb-2 space-y-2">
+          {!isLockedToSingleGate && (
+            <div className="overflow-x-auto">
+              <nav className="flex items-center gap-1.5 min-w-max">
+                {stations.map((station) => {
+                  const Icon = station.icon;
+                  const isStationActive = currentStation.id === station.id;
+                  return (
+                    <button
+                      key={station.id}
+                      type="button"
+                      onClick={() => handleSelectStation(station)}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-2 transition whitespace-nowrap shrink-0 cursor-pointer border ${
+                        isStationActive
+                          ? `${station.accentActive} border-transparent shadow-sm`
+                          : 'bg-slate-900/60 text-slate-200 border-slate-700/70 hover:bg-slate-800'
                       }`}
                     >
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+                      <Icon className="w-4 h-4" />
+                      <span>{station.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+          )}
+
+          {/* Tools inside the active gate station */}
+          <div className={`overflow-x-auto ${isLockedToSingleGate ? 'pt-0.5' : 'pt-1.5 border-t border-slate-800/80'}`}>
+            <div className="flex items-center gap-1.5 min-w-max">
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-black ml-1 whitespace-nowrap ${
+                  isLockedToSingleGate
+                    ? `${currentStation.accentActive} shadow-sm`
+                    : 'text-teal-300/80'
+                }`}
+              >
+                {(() => {
+                  const StationIcon = currentStation.icon;
+                  return <StationIcon className="w-3.5 h-3.5" />;
+                })()}
+                <span>{currentStation.label}</span>
+                {isLockedToSingleGate && <span className="sm:hidden opacity-80">· {gateSession.name}</span>}
+              </span>
+              {currentStation.items.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => navigateToTab(item.id, currentStation.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap shrink-0 cursor-pointer ${
+                      isActive
+                        ? item.amber
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-teal-500 text-slate-950'
+                        : item.amber
+                          ? 'text-amber-300 hover:bg-slate-800/90 border border-amber-500/25'
+                          : 'text-slate-300 hover:bg-slate-800/90 bg-slate-900/50 border border-slate-800'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{item.label}</span>
+                    {typeof item.badge === 'number' && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums ${
+                          isActive ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </header>
 
@@ -1641,7 +4099,10 @@ export default function App() {
             keys={keys}
             patrols={patrols}
             incidents={incidents}
-            onNavigate={setActiveTab}
+            securityShifts={securityShifts}
+            residentLogs={residentLogs}
+            activityEntries={activityEntries}
+            onNavigate={navigateToTab}
             onInitializeDefaults={handleInitializeDefaults}
             onCreateIncident={handleCreateIncident}
             onResolveIncident={handleResolveIncident}
@@ -1656,10 +4117,13 @@ export default function App() {
             settings={settings}
             operator={activeOperator}
             isAdmin={isAdmin}
+            canEditTime={canEditTime}
             records={attendance}
             roster={roster}
+            vehiclePermits={permits.filter((p) => p.category === 'vehicle')}
             onCheckIn={handleCheckIn}
             onCheckOut={handleAttendanceCheckOut}
+            onUpdateTimes={handleUpdateAttendanceTimes}
             onUpdateOvertime={handleUpdateAttendanceOvertime}
             onUpdateEarlyReason={handleUpdateAttendanceEarlyReason}
             onUpdateExitPermit={handleUpdateAttendanceExitPermit}
@@ -1671,41 +4135,154 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'permits_gates' && (
-          <PermitsGatesTab
+        {activeTab === 'security_service' && (
+          <SecurityServiceTab
             todayKey={cairoNow.dateKey}
             nowTimeStr={cairoNow.timeStr}
             settings={settings}
             operator={activeOperator}
             isAdmin={isAdmin}
+            canEdit={isAdmin || isSupervisor}
+            shifts={securityShifts}
+            keys={keys}
+            onAddShift={handleAddSecurityShift}
+            onEndShift={handleEndSecurityShift}
+            onUpdateShift={handleUpdateSecurityShift}
+            onDeleteShift={handleDeleteSecurityShift}
+          />
+        )}
+
+        {activeTab === 'permits_gates' && (
+          <PermitsGatesTab
+            key={`${effectiveStationId}:${permitsInitialCategory}`}
+            initialCategory={permitsInitialCategory}
+            todayKey={cairoNow.dateKey}
+            nowTimeStr={cairoNow.timeStr}
+            settings={settings}
+            operator={activeOperator}
+            isAdmin={isAdmin}
+            canEditTime={canEditTime}
             permits={permits}
             regularVisitors={regularVisitors}
             onCreatePermit={handleCreatePermit}
             onMarkExited={handlePermitExit}
             onCancelPermit={handlePermitCancel}
+            onUpdatePermitTimes={handleUpdatePermitTimes}
             onDelete={handleDeletePermit}
             onAddRegularVisitor={handleAddRegularVisitor}
             onDeleteRegularVisitor={handleDeleteRegularVisitor}
           />
         )}
 
-        {activeTab === 'keys_patrols' && (
-          <KeysPatrolsTab
+        {activeTab === 'vehicles' && (
+          <VehiclesTab
             todayKey={cairoNow.dateKey}
             nowTimeStr={cairoNow.timeStr}
             settings={settings}
             operator={activeOperator}
             isAdmin={isAdmin}
+            canEdit={isAdmin || isSupervisor}
+            canEditTime={canEditTime}
+            permits={permits}
+            residents={residents}
+            todayAttendance={attendance.filter((a) => a.dateKey === cairoNow.dateKey)}
+            initialVehiclePrefill={vehiclePrefill}
+            onClearPrefill={() => setVehiclePrefill(null)}
+            onCreatePermit={handleCreatePermit}
+            onMarkExited={handlePermitExit}
+            onCancelPermit={handlePermitCancel}
+            onUpdatePermitTimes={handleUpdatePermitTimes}
+            onDeletePermit={handleDeletePermit}
+            onAddResident={handleAddResident}
+            onUpdateResident={handleUpdateResident}
+            onToggleStatus={handleToggleResidentStatus}
+            onDeleteResident={handleDeleteResident}
+          />
+        )}
+
+        {activeTab === 'residents' && (
+          <ResidentsTab
+            todayKey={cairoNow.dateKey}
+            nowTimeStr={cairoNow.timeStr}
+            isAdmin={isAdmin}
+            canEdit={isAdmin || isSupervisor}
+            residentLogs={residentLogs}
+            onAddResidentLog={handleAddResidentLog}
+            onMarkResidentReturned={handleMarkResidentReturned}
+            onDeleteResidentLog={handleDeleteResidentLog}
+            onJumpToVehicleRegistry={(prefill) => {
+              setVehiclePrefill({ ...prefill, subTab: 'registry' });
+              setActiveTab('vehicles');
+            }}
+          />
+        )}
+
+        {activeTab === 'students' && (
+          <StudentsTab
+            todayKey={cairoNow.dateKey}
+            nowTimeStr={cairoNow.timeStr}
+            settings={settings}
+            operator={activeOperator}
+            isAdmin={isAdmin}
+            canEditStudents={isAdmin || isSupervisor}
+            canEditTime={canEditTime}
+            permits={permits}
+            studentOverrides={studentOverrides}
+            onCreatePermit={handleCreatePermit}
+            onMarkExited={handlePermitExit}
+            onUpdatePermitTimes={handleUpdatePermitTimes}
+            onDeletePermit={handleDeletePermit}
+            onSaveStudent={handleSaveStudent}
+            onDeleteStudentOverride={handleDeleteStudentOverride}
+          />
+        )}
+
+        {activeTab === 'keys_patrols' && (
+          <KeysPatrolsTab
+            settings={settings}
+            operator={activeOperator}
+            isAdmin={isAdmin}
+            canEditTime={canEditTime}
+            patrols={patrols}
+            incidents={incidents}
+            onAddPatrol={handleAddPatrol}
+            onUpdatePatrolResult={handleUpdatePatrolResult}
+            onUpdatePatrolTime={handleUpdatePatrolTime}
+            onDeletePatrol={handleDeletePatrol}
+            onAddIncident={handleCreateIncident}
+            onResolveIncident={handleResolveIncident}
+          />
+        )}
+
+        {activeTab === 'handover' && (
+          <GateHandoverTab
+            key={`${effectiveStationId}:${handoverFocusMode}`}
+            focusMode={handoverFocusMode}
+            todayKey={cairoNow.dateKey}
+            nowTimeStr={cairoNow.timeStr}
+            settings={settings}
+            operator={activeOperator}
+            isAdmin={isAdmin}
+            canEditTime={canEditTime}
+            handovers={handovers}
+            custodies={gateCustodies}
             keys={keys}
             keyLogs={keyLogs}
-            patrols={patrols}
+            securityShifts={securityShifts}
             onAddKey={handleAddKey}
             onCheckoutKey={handleCheckoutKey}
             onReturnKey={handleReturnKey}
             onDeleteKey={handleDeleteKey}
-            onAddPatrol={handleAddPatrol}
-            onUpdatePatrolResult={handleUpdatePatrolResult}
-            onDeletePatrol={handleDeletePatrol}
+            onAddCustody={handleAddGateCustody}
+            onDeliverCustody={handleDeliverGateCustody}
+            onUpdateCustody={handleUpdateGateCustody}
+            onDeleteCustody={handleDeleteGateCustody}
+            onAddHandover={handleAddHandover}
+            onEndHandover={handleEndHandover}
+            onUpdateHandoverDurationNote={handleUpdateHandoverDurationNote}
+            onReportHandoverIncident={handleReportHandoverIncident}
+            onUpdateHandover={handleUpdateHandover}
+            onDeleteHandover={handleDeleteHandover}
           />
         )}
 
@@ -1720,7 +4297,31 @@ export default function App() {
             keys={keys}
             patrols={patrols}
             incidents={incidents}
+            officialReports={officialReports}
+            currentUserUid={uid || ''}
+            isAdmin={isAdmin}
+            onSaveOfficialReport={handleSaveOfficialReport}
+            onDeleteOfficialReport={handleDeleteOfficialReport}
+            onNotify={pushToast}
+            onRequestConfirm={(title, message, onConfirm) =>
+              setConfirmState({
+                open: true,
+                title,
+                message,
+                onConfirm: async () => {
+                  setConfirmState((s) => ({ ...s, open: false }));
+                  await onConfirm();
+                },
+              })
+            }
             onOpenWhatsAppSummary={() => setWaOpen(true)}
+          />
+        )}
+
+        {activeTab === 'activity_log' && !isLockedToSingleGate && (
+          <ActivityLogTab
+            todayKey={cairoNow.dateKey}
+            entries={activityEntries}
           />
         )}
 
@@ -1730,11 +4331,12 @@ export default function App() {
             attendance={attendance}
             permits={permits}
             patrols={patrols}
+            handovers={handovers}
             incidents={incidents}
           />
         )}
 
-        {activeTab === 'admin' && isAdmin && (
+        {activeTab === 'admin' && isAdmin && !isLockedToSingleGate && (
           <AdminTab
             settings={settings}
             members={members}

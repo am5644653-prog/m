@@ -39,10 +39,16 @@ export const VALIDATION = {
 export type AppTab =
   | 'dashboard'
   | 'attendance'
+  | 'security_service'
   | 'permits_gates'
+  | 'vehicles'
+  | 'residents'
+  | 'students'
   | 'keys_patrols'
+  | 'handover'
   | 'forms_print'
   | 'archive'
+  | 'activity_log'
   | 'admin';
 
 export type MemberRole = 'admin' | 'supervisor' | 'guard';
@@ -52,8 +58,16 @@ export type PermitStatus = 'inside' | 'exited' | 'cancelled';
 export type KeyStatus = 'available' | 'checked_out' | 'maintenance';
 export type KeyAction = 'checkout' | 'return';
 export type PatrolResult = 'normal' | 'issue' | 'resolved';
-export type IncidentSeverity = 'low' | 'medium' | 'high';
+export type GateCondition = 'normal' | 'warning' | 'issue';
+export type GateCustodyType = 'money' | 'package' | 'documents' | 'tools' | 'other';
+export type IncidentSeverity = 'low' | 'medium' | 'high' | 'critical';
 export type IncidentStatus = 'open' | 'resolved';
+export type ResidentType = 'resident' | 'staff_vehicle' | 'parent' | 'other';
+export type ResidentStatus = 'active' | 'inactive';
+export type ResidentMovementType = 'exit' | 'travel';
+export type ResidentLogStatus = 'out' | 'returned';
+export type SecurityServiceUnit = 'company_security' | 'police_service';
+export type SecurityShiftStatus = 'on_duty' | 'completed';
 
 export interface MemberDoc {
   uid: string;
@@ -130,6 +144,8 @@ export interface GatePermit {
   badgeNumber: string;
   status: PermitStatus;
   notes: string;
+  idCardFrontUrl?: string;
+  idCardBackUrl?: string;
   recordedByUid: string;
   recordedByName: string;
   createdAt?: Timestamp | null;
@@ -190,6 +206,52 @@ export interface PatrolRound {
   updatedAt?: Timestamp | null;
 }
 
+export interface GateHandover {
+  id: string;
+  orgId: typeof ORG_ID;
+  gate: string;
+  shift: string;
+  dateKey: string;
+  monthKey: string;
+  timeStr: string;
+  gateCondition: GateCondition;
+  statusDetails: string;
+  handedOverBy: string;
+  receivedBy: string;
+  custodyItems: string;
+  status?: 'active' | 'ended';
+  endDateKey?: string;
+  endTime?: string;
+  durationNote?: string;
+  reportedIncidentId?: string;
+  recordedByUid: string;
+  recordedByName: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface GateCustody {
+  id: string;
+  orgId: typeof ORG_ID;
+  custodyType: GateCustodyType;
+  description: string;
+  gate: string;
+  fromPerson: string;
+  dateKey: string;
+  monthKey: string;
+  receivedTime: string;
+  status: 'held' | 'handed_over';
+  deliveredTo: string;
+  deliveredDateKey: string;
+  deliveredTime: string;
+  notes: string;
+  deliveredNotes: string;
+  recordedByUid: string;
+  recordedByName: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
 export interface TeamProfile {
   id: string;
   orgId: typeof ORG_ID;
@@ -217,6 +279,7 @@ export interface IncidentReport {
   description: string;
   actionTaken: string;
   status: IncidentStatus;
+  photoUrls?: string[];
   recordedByUid: string;
   recordedByName: string;
   createdAt?: Timestamp | null;
@@ -253,6 +316,130 @@ export interface RegularVisitor {
   updatedAt?: Timestamp | null;
 }
 
+export interface ResidentRecord {
+  id: string;
+  orgId: typeof ORG_ID;
+  fullName: string;
+  residentType: ResidentType;
+  unitOrDept: string;
+  phone: string;
+  vehiclePlate: string;
+  vehicleModel: string;
+  vehicleColor: string;
+  stickerNumber: string;
+  status: ResidentStatus;
+  notes: string;
+  recordedByUid: string;
+  recordedByName: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface ResidentLog {
+  id: string;
+  orgId: typeof ORG_ID;
+  residentName: string;
+  buildingApt: string;
+  movementType: ResidentMovementType;
+  dateKey: string;
+  monthKey: string;
+  exitTime: string;
+  returnDateKey: string;
+  returnTime: string;
+  destination: string;
+  status: ResidentLogStatus;
+  notes: string;
+  recordedByUid: string;
+  recordedByName: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface SecurityShift {
+  id: string;
+  orgId: typeof ORG_ID;
+  unit: SecurityServiceUnit;
+  personName: string;
+  postOrGate: string;
+  shiftLabel: string;
+  dateKey: string;
+  monthKey: string;
+  startTime: string;
+  endDateKey: string;
+  endTime: string;
+  durationMinutes: number;
+  status: SecurityShiftStatus;
+  notes: string;
+  recordedByUid: string;
+  recordedByName: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface StudentOverrideDoc {
+  id: string;
+  orgId: typeof ORG_ID;
+  name: string;
+  grade: string;
+  photoUrl: string;
+  gate: string;
+  gateTags: Array<'main' | 'gate2' | 'bus' | 'resident'>;
+  drivers: Array<{ name: string; phone: string; photoUrl: string }>;
+  notes: string[];
+  isCustom: boolean;
+  updatedByUid: string;
+  updatedByName: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export type OfficialReportType =
+  | 'warehouse_receipt'
+  | 'personal_exit_permit'
+  | 'items_exit_report'
+  | 'items_receipt_report';
+
+export interface OfficialReportItem {
+  code: string;
+  name: string;
+  spec: string;
+  unit: string;
+  qty: string;
+  notes: string;
+}
+
+export interface OfficialReport {
+  id: string;
+  orgId: typeof ORG_ID;
+  reportType: OfficialReportType;
+  docNumber: string;
+  docDate: string;
+  docDay: string;
+  docTime: string;
+  dateKey: string;
+  monthKey: string;
+  officerName: string;
+  partyPrimary: string;
+  partySecondary: string;
+  partyTertiary: string;
+  detailPrimary: string;
+  detailSecondary: string;
+  detailTertiary: string;
+  notes: string;
+  items: OfficialReportItem[];
+  recordedByUid: string;
+  recordedByName: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export const OFFICIAL_REPORT_LABELS: Record<OfficialReportType, string> = {
+  warehouse_receipt: 'محضر استلام مخازن',
+  personal_exit_permit: 'إذن انصراف شخصي',
+  items_exit_report: 'محضر خروج أصناف ومعدات',
+  items_receipt_report: 'محضر استلام أصناف ومعدات',
+};
+
 export interface ToastMessage {
   id: string;
   type: 'success' | 'error' | 'info' | 'warning';
@@ -264,6 +451,27 @@ export interface ActiveOperator {
   roleLabel: string;
   gate: string;
   shift: string;
+}
+
+export type StationId =
+  | 'main_gate'
+  | 'nursery_gate'
+  | 'workers_gate'
+  | 'garage_gate'
+  | 'control_room';
+
+export const STATION_GATE_LABELS: Record<StationId, string> = {
+  main_gate: 'البوابة الرئيسية',
+  nursery_gate: 'بوابة الحضانة 2',
+  workers_gate: 'بوابة العمال',
+  garage_gate: 'بوابة الجراج',
+  control_room: 'غرفة التحكم',
+};
+
+export interface GateSession {
+  name: string;
+  stationId: StationId;
+  enteredAt: string;
 }
 
 export const DEFAULT_SETTINGS: Omit<CampusSettings, 'updatedByUid' | 'updatedAt'> = {
@@ -325,10 +533,57 @@ export const PATROL_RESULT_LABELS: Record<PatrolResult, string> = {
   resolved: 'تمت المعالجة',
 };
 
+export const GATE_CONDITION_LABELS: Record<GateCondition, string> = {
+  normal: 'سليمة وهادئة',
+  warning: 'تحتاج متابعة',
+  issue: 'عطل / مشكلة',
+};
+
+export const GATE_CUSTODY_TYPE_LABELS: Record<GateCustodyType, string> = {
+  money: 'مبلغ مالي',
+  package: 'أمانة / طرد',
+  documents: 'مستندات / أوراق',
+  tools: 'مفاتيح / أدوات',
+  other: 'أخرى',
+};
+
 export const SEVERITY_LABELS: Record<IncidentSeverity, string> = {
   low: 'منخفضة',
   medium: 'متوسطة',
   high: 'عاجلة',
+  critical: 'قصوى',
+};
+
+export const RESIDENT_TYPE_LABELS: Record<ResidentType, string> = {
+  resident: 'مقيم',
+  staff_vehicle: 'موظف / مدرس',
+  parent: 'ولي أمر',
+  other: 'أخرى',
+};
+
+export const RESIDENT_STATUS_LABELS: Record<ResidentStatus, string> = {
+  active: 'نشط',
+  inactive: 'غير نشط',
+};
+
+export const RESIDENT_MOVEMENT_LABELS: Record<ResidentMovementType, string> = {
+  exit: 'خروج',
+  travel: 'سفر مقيم',
+};
+
+export const RESIDENT_LOG_STATUS_LABELS: Record<ResidentLogStatus, string> = {
+  out: 'بالخارج',
+  returned: 'عاد للحرم',
+};
+
+export const SECURITY_UNIT_LABELS: Record<SecurityServiceUnit, string> = {
+  company_security: 'أمن الشركة',
+  police_service: 'خدمة الشرطة',
+};
+
+export const SECURITY_SHIFT_STATUS_LABELS: Record<SecurityShiftStatus, string> = {
+  on_duty: 'في الخدمة الآن',
+  completed: 'منتهي',
 };
 
 export function clampStr(val: string, maxLen: number): string {

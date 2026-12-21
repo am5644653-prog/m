@@ -2,11 +2,13 @@ import { useMemo, useState } from 'react';
 import { Archive, Download, Search } from 'lucide-react';
 import type {
   AttendanceRecord,
+  GateHandover,
   GatePermit,
   IncidentReport,
   PatrolRound,
 } from '../types';
 import {
+  GATE_CONDITION_LABELS,
   PATROL_RESULT_LABELS,
   PERMIT_CATEGORY_LABELS,
   PERMIT_STATUS_LABELS,
@@ -14,22 +16,26 @@ import {
   SEVERITY_LABELS,
 } from '../types';
 import { downloadCsv, formatMonthAr } from '../lib/time';
+import { IncidentPhotoGallery } from './IncidentPhotoPicker';
+import { IncidentWhatsAppButton } from './IncidentWhatsAppButton';
 
 interface ArchiveTabProps {
   currentMonthKey: string;
   attendance: AttendanceRecord[];
   permits: GatePermit[];
   patrols: PatrolRound[];
+  handovers: GateHandover[];
   incidents: IncidentReport[];
 }
 
-type ArchiveSection = 'attendance' | 'permits' | 'patrols' | 'incidents';
+type ArchiveSection = 'attendance' | 'permits' | 'patrols' | 'handovers' | 'incidents';
 
 export function ArchiveTab({
   currentMonthKey,
   attendance,
   permits,
   patrols,
+  handovers,
   incidents,
 }: ArchiveTabProps) {
   const [selectedMonth, setSelectedMonth] = useState(currentMonthKey);
@@ -41,9 +47,10 @@ export function ArchiveTab({
     attendance.forEach((a) => set.add(a.monthKey));
     permits.forEach((p) => set.add(p.monthKey));
     patrols.forEach((p) => set.add(p.monthKey));
+    handovers.forEach((h) => set.add(h.monthKey));
     incidents.forEach((i) => set.add(i.monthKey));
     return Array.from(set).sort().reverse();
-  }, [currentMonthKey, attendance, permits, patrols, incidents]);
+  }, [currentMonthKey, attendance, permits, patrols, handovers, incidents]);
 
   const monthData = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -65,13 +72,22 @@ export function ArchiveTab({
         p.monthKey === selectedMonth &&
         (!q || p.checkpoint.toLowerCase().includes(q) || p.inspectorName.toLowerCase().includes(q)),
     );
+    const hnd = handovers.filter(
+      (h) =>
+        h.monthKey === selectedMonth &&
+        (!q ||
+          h.gate.toLowerCase().includes(q) ||
+          h.handedOverBy.toLowerCase().includes(q) ||
+          h.receivedBy.toLowerCase().includes(q) ||
+          h.statusDetails.toLowerCase().includes(q)),
+    );
     const inc = incidents.filter(
       (i) =>
         i.monthKey === selectedMonth &&
         (!q || i.title.toLowerCase().includes(q) || i.zone.toLowerCase().includes(q)),
     );
-    return { att, prm, ptr, inc };
-  }, [attendance, permits, patrols, incidents, selectedMonth, search]);
+    return { att, prm, ptr, hnd, inc };
+  }, [attendance, permits, patrols, handovers, incidents, selectedMonth, search]);
 
   const handleExport = () => {
     if (section === 'attendance') {
@@ -116,6 +132,22 @@ export function ArchiveTab({
           p.inspectorName,
           PATROL_RESULT_LABELS[p.result],
           p.notes,
+        ]),
+      );
+    } else if (section === 'handovers') {
+      downloadCsv(
+        `archive-handovers-${selectedMonth}.csv`,
+        ['التاريخ', 'الوقت', 'البوابة', 'الوردية', 'الحالة', 'أحوال البوابة', 'المسلِّم', 'المستلِم', 'العهدة'],
+        monthData.hnd.map((h) => [
+          h.dateKey,
+          h.timeStr,
+          h.gate,
+          h.shift,
+          GATE_CONDITION_LABELS[h.gateCondition],
+          h.statusDetails,
+          h.handedOverBy,
+          h.receivedBy,
+          h.custodyItems || '',
         ]),
       );
     } else {
@@ -223,6 +255,7 @@ export function ArchiveTab({
                 { id: 'attendance', label: `الحضور (${monthData.att.length})` },
                 { id: 'permits', label: `البوابات (${monthData.prm.length})` },
                 { id: 'patrols', label: `التفقدات (${monthData.ptr.length})` },
+                { id: 'handovers', label: `التسليم والتسلم (${monthData.hnd.length})` },
                 { id: 'incidents', label: `البلاغات (${monthData.inc.length})` },
               ] as Array<{ id: ArchiveSection; label: string }>
             ).map((s) => (
@@ -370,6 +403,58 @@ export function ArchiveTab({
             </table>
           )}
 
+          {section === 'handovers' && (
+            <table className="w-full text-right text-xs">
+              <thead className="bg-slate-950/60 text-slate-400 border-b border-slate-800/80">
+                <tr>
+                  <th className="py-3 px-4">التاريخ والوقت</th>
+                  <th className="py-3 px-3">البوابة والوردية</th>
+                  <th className="py-3 px-3">الحالة</th>
+                  <th className="py-3 px-3">أحوال البوابة</th>
+                  <th className="py-3 px-4">المسلِّم ← المستلِم</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {monthData.hnd.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="p-8 text-center text-slate-400">
+                      لا توجد سجلات تسليم وتسلم في هذا الشهر.
+                    </td>
+                  </tr>
+                ) : (
+                  monthData.hnd.map((h) => (
+                    <tr key={h.id} className="hover:bg-slate-800/35">
+                      <td className="py-3 px-4 font-mono tabular-nums text-slate-300 whitespace-nowrap">
+                        {h.dateKey} · {h.timeStr}
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <div className="font-bold text-slate-100">{h.gate}</div>
+                        <div className="text-[11px] text-slate-400">{h.shift}</div>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span
+                          className={
+                            h.gateCondition === 'issue'
+                              ? 'text-red-400 font-bold'
+                              : h.gateCondition === 'warning'
+                                ? 'text-amber-300 font-bold'
+                                : 'text-emerald-400 font-bold'
+                          }
+                        >
+                          {GATE_CONDITION_LABELS[h.gateCondition]}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-slate-300 max-w-xs">{h.statusDetails}</td>
+                      <td className="py-3 px-4 text-slate-200 whitespace-nowrap">
+                        {h.handedOverBy} ← {h.receivedBy}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          )}
+
           {section === 'incidents' && (
             <table className="w-full text-right text-xs">
               <thead className="bg-slate-950/60 text-slate-400 border-b border-slate-800/80">
@@ -394,11 +479,29 @@ export function ArchiveTab({
                       <td className="py-3 px-4 font-mono tabular-nums text-slate-300">
                         {i.dateKey} · {i.timeStr}
                       </td>
-                      <td className="py-3 px-3 font-bold text-slate-100">{i.title}</td>
-                      <td className="py-3 px-3 text-amber-300">{SEVERITY_LABELS[i.severity]}</td>
+                      <td className="py-3 px-3 font-bold text-slate-100">
+                        <div>{i.title}</div>
+                        <IncidentPhotoGallery photoUrls={i.photoUrls} compact />
+                      </td>
+                      <td
+                        className={`py-3 px-3 font-bold ${
+                          i.severity === 'critical'
+                            ? 'text-red-400'
+                            : i.severity === 'high'
+                              ? 'text-amber-300'
+                              : i.severity === 'medium'
+                                ? 'text-sky-300'
+                                : 'text-slate-300'
+                        }`}
+                      >
+                        {SEVERITY_LABELS[i.severity]}
+                      </td>
                       <td className="py-3 px-3 text-slate-400">{i.zone}</td>
-                      <td className="py-3 px-4 text-slate-300">
-                        {i.status === 'open' ? 'مفتوح' : 'تمت المعالجة'}
+                      <td className="py-3 px-4 text-slate-300 whitespace-nowrap">
+                        <div className="flex items-center gap-2">
+                          <span>{i.status === 'open' ? 'مفتوح' : 'تمت المعالجة'}</span>
+                          <IncidentWhatsAppButton incident={i} compact />
+                        </div>
                       </td>
                     </tr>
                   ))

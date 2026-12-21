@@ -1,7 +1,7 @@
 # Schutz Security OS — Security Specification (Phase 0 TDD)
 
 ## 1. Data Invariants
-- Every operational document belongs to `orgId == 'schutz-alex'` and is accessible ONLY to verified Google accounts (`request.auth.token.email_verified == true`) that are either a bootstrapped admin (`am5644653@gmail.com`, `ssherif@schutzschool.org.eg` — مدير الأمن) or an active document in `/members/{uid}` or `/admins/{uid}`.
+- Every operational document belongs to `orgId == 'schutz-alex'` and is accessible to any verified Google account (`request.auth.token.email_verified == true`) that is not explicitly deactivated (`active == false`) in `/members/{uid}`. Admin operations remain strictly restricted to bootstrapped admins (`am5644653@gmail.com`, `ssherif@schutzschool.org.eg` — مدير الأمن) or explicit documents in `/admins/{uid}`.
 - Document IDs strictly match `^[a-zA-Z0-9_\-]+$` with length `<= 128`.
 - Author/recorder UID fields (`recordedByUid`, `updatedByUid`, `createdByUid`, `grantedByUid`) must strictly equal `request.auth.uid` on create.
 - Server timestamps (`request.time`) are strictly enforced on `createdAt` (create) and `updatedAt` (create/update). `createdAt` and `recordedByUid` / `orgId` are immutable on update.
@@ -13,7 +13,7 @@
 ## 2. "Dirty Dozen" Rejected Payloads
 1. Unauthenticated read/write to `/attendance/{id}` -> `PERMISSION_DENIED`.
 2. Unverified email spoofing admin email (`email: 'am5644653@gmail.com'`, `email_verified: false`) -> `PERMISSION_DENIED`.
-3. Signed-in non-member reading `/permits` -> `PERMISSION_DENIED`.
+3. Explicitly deactivated member (`members/{uid}.active == false`) reading `/permits` -> `PERMISSION_DENIED`.
 4. Shadow field injection on `/attendance` create (`{ ..., isVerified: true }`) -> `PERMISSION_DENIED`.
 5. Forged `recordedByUid` on `/permits` create (`recordedByUid: 'other-uid'`) -> `PERMISSION_DENIED`.
 6. Client-forged timestamp (`createdAt: new Date(0)`) instead of `serverTimestamp()` -> `PERMISSION_DENIED`.

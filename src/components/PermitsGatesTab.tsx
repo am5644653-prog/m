@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import {
   Ban,
   Car,
+  Clock,
+  CreditCard,
   Download,
   LogIn,
   LogOut,
@@ -9,6 +11,7 @@ import {
   Search,
   Trash2,
   UserCheck,
+  X,
 } from 'lucide-react';
 import type {
   ActiveOperator,
@@ -26,6 +29,8 @@ import {
   PRESET_REGULAR_VISITORS,
 } from '../lib/defaultWorkers';
 import { computeDurationHours, downloadCsv, formatDurationAr } from '../lib/time';
+import { IdCardCaptureSection, IdCardLinksCell } from './IdCardCaptureSection';
+import { IdCardSearchModal } from './IdCardSearchModal';
 
 interface PermitsGatesTabProps {
   todayKey: string;
@@ -33,8 +38,10 @@ interface PermitsGatesTabProps {
   settings: CampusSettings;
   operator: ActiveOperator;
   isAdmin: boolean;
+  canEditTime: boolean;
   permits: GatePermit[];
   regularVisitors: RegularVisitor[];
+  initialCategory?: PermitCategory;
   onCreatePermit: (payload: {
     category: PermitCategory;
     fullName: string;
@@ -49,9 +56,20 @@ interface PermitsGatesTabProps {
     expectedHours: number;
     badgeNumber: string;
     notes: string;
+    idCardFrontFile?: File | null;
+    idCardBackFile?: File | null;
   }) => Promise<void>;
   onMarkExited: (permit: GatePermit) => Promise<void>;
   onCancelPermit: (permit: GatePermit) => Promise<void>;
+  onUpdatePermitTimes: (
+    permit: GatePermit,
+    next: {
+      entryTime: string;
+      exitTime: string;
+      status: GatePermit['status'];
+      notes: string;
+    },
+  ) => Promise<void>;
   onDelete: (permit: GatePermit) => void;
   onAddRegularVisitor: (payload: {
     fullName: string;
@@ -81,16 +99,19 @@ export function PermitsGatesTab({
   settings,
   operator,
   isAdmin,
+  canEditTime,
   permits,
   regularVisitors,
+  initialCategory,
   onCreatePermit,
   onMarkExited,
   onCancelPermit,
+  onUpdatePermitTimes,
   onDelete,
   onAddRegularVisitor,
   onDeleteRegularVisitor,
 }: PermitsGatesTabProps) {
-  const [category, setCategory] = useState<PermitCategory>('worker');
+  const [category, setCategory] = useState<PermitCategory>(initialCategory || 'worker');
   const [fullName, setFullName] = useState('');
   const [companyOrRelation, setCompanyOrRelation] = useState('');
   const [idNumber, setIdNumber] = useState('');
@@ -102,7 +123,46 @@ export function PermitsGatesTab({
   const [expectedHours, setExpectedHours] = useState(settings.workerOvertimeHours);
   const [badgeNumber, setBadgeNumber] = useState('');
   const [notes, setNotes] = useState('');
+  const [manualEntryTime, setManualEntryTime] = useState('');
+  const [idCardFrontFile, setIdCardFrontFile] = useState<File | null>(null);
+  const [idCardBackFile, setIdCardBackFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [idSearchOpen, setIdSearchOpen] = useState(false);
+  const [idSearchInitial, setIdSearchInitial] = useState('');
+
+  // Manual Permit Time Edit Modal (Supervisor & Control Room only)
+  const [editPermit, setEditPermit] = useState<GatePermit | null>(null);
+  const [editEntryTime, setEditEntryTime] = useState('');
+  const [editExitTime, setEditExitTime] = useState('');
+  const [editStatus, setEditStatus] = useState<GatePermit['status']>('inside');
+  const [editNotes, setEditNotes] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const openEditPermit = (p: GatePermit) => {
+    if (!canEditTime) return;
+    setEditPermit(p);
+    setEditEntryTime(p.entryTime);
+    setEditExitTime(p.exitTime || '');
+    setEditStatus(p.status);
+    setEditNotes(p.notes || '');
+  };
+
+  const handleEditPermitSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editPermit || !canEditTime || !/^\d{2}:\d{2}$/.test(editEntryTime)) return;
+    setSavingEdit(true);
+    try {
+      await onUpdatePermitTimes(editPermit, {
+        entryTime: editEntryTime,
+        exitTime: editExitTime.trim(),
+        status: editStatus,
+        notes: editNotes,
+      });
+      setEditPermit(null);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   const [filter, setFilter] = useState<CategoryFilter>('inside');
   const [search, setSearch] = useState('');
@@ -231,9 +291,14 @@ export function PermitsGatesTab({
     setHostOrDepartment('المدرسة');
   };
 
+  const nonVehiclePermits = useMemo(
+    () => permits.filter((p) => p.category !== 'vehicle'),
+    [permits],
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return permits.filter((p) => {
+    return nonVehiclePermits.filter((p) => {
       if (filter === 'inside' && p.status !== 'inside') return false;
       if (filter !== 'all' && filter !== 'inside' && p.category !== filter) return false;
       if (q) {
@@ -247,9 +312,9 @@ export function PermitsGatesTab({
       }
       return true;
     });
-  }, [permits, filter, search]);
+  }, [nonVehiclePermits, filter, search]);
 
-  const insideCount = permits.filter((p) => p.status === 'inside').length;
+  const insideCount = nonVehiclePermits.filter((p) => p.status === 'inside').length;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -266,10 +331,13 @@ export function PermitsGatesTab({
         purpose,
         hostOrDepartment,
         gate,
-        entryTime: nowTimeStr,
+        entryTime:
+          canEditTime && /^\d{2}:\d{2}$/.test(manualEntryTime) ? manualEntryTime : nowTimeStr,
         expectedHours,
         badgeNumber,
         notes,
+        idCardFrontFile,
+        idCardBackFile,
       });
       setFullName('');
       setCompanyOrRelation('');
@@ -280,6 +348,9 @@ export function PermitsGatesTab({
       setHostOrDepartment('');
       setBadgeNumber('');
       setNotes('');
+      setManualEntryTime('');
+      setIdCardFrontFile(null);
+      setIdCardBackFile(null);
     } finally {
       setSubmitting(false);
     }
@@ -287,8 +358,8 @@ export function PermitsGatesTab({
 
   const handleExportCsv = () => {
     downloadCsv(
-      `schutz-permits-${todayKey}.csv`,
-      ['التاريخ', 'النوع', 'الاسم', 'الشركة/الصفة', 'الهوية', 'الهاتف', 'اللوحة', 'الغرض', 'الجهة المستضيفة', 'البوابة', 'الدخول', 'الخروج', 'رقم البطاقة', 'الحالة'],
+      `schutz-visits-${todayKey}.csv`,
+      ['التاريخ', 'النوع', 'الاسم', 'الشركة/الصفة', 'الهوية', 'الهاتف', 'اللوحة', 'الغرض', 'الجهة المستضيفة', 'البوابة', 'الدخول', 'الخروج', 'رقم البطاقة', 'الحالة', 'بطاقة وجه', 'بطاقة ظهر'],
       filtered.map((p) => [
         p.dateKey,
         PERMIT_CATEGORY_LABELS[p.category],
@@ -304,6 +375,8 @@ export function PermitsGatesTab({
         p.exitTime || '-',
         p.badgeNumber,
         PERMIT_STATUS_LABELS[p.status],
+        p.idCardFrontUrl || '',
+        p.idCardBackUrl || '',
       ]),
     );
   };
@@ -530,13 +603,13 @@ export function PermitsGatesTab({
       <form onSubmit={handleSubmit} className="glass-panel rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-extrabold text-white">إصدار تصريح دخول / حركة بوابة</h2>
+            <h2 className="text-base font-extrabold text-white">تسجيل زيارة جديدة</h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              إدارة دخول العمال والمقاولين والزوار والمركبات وتصاريح الخروج
+              إدارة الزيارات ودخول العمال وتصاريح الخروج وتصوير البطاقة (وش وظهر) — حركة السيارات في تبويب «حركة السيارات»
             </p>
           </div>
           <div className="flex items-center gap-1 p-1 bg-slate-950/80 rounded-xl border border-slate-800">
-            {(Object.keys(PERMIT_CATEGORY_LABELS) as PermitCategory[]).map((cat) => (
+            {((Object.keys(PERMIT_CATEGORY_LABELS) as PermitCategory[]).filter((c) => c !== 'vehicle')).map((cat) => (
               <button
                 key={cat}
                 type="button"
@@ -553,7 +626,21 @@ export function PermitsGatesTab({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
-            <label className="block text-[11px] font-semibold text-slate-400 mb-1">الاسم الكامل *</label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-[11px] font-semibold text-slate-400">الاسم الكامل *</label>
+              <button
+                type="button"
+                onClick={() => {
+                  setIdSearchInitial(fullName.trim());
+                  setIdSearchOpen(true);
+                }}
+                className="text-[11px] font-bold text-teal-300 hover:text-teal-200 inline-flex items-center gap-1 cursor-pointer"
+                title="ابحث بالاسم داخل الزيارات وGoogle Drive لمعرفة هل تم تصوير البطاقة"
+              >
+                <Search className="w-3 h-3" />
+                <span>فحص صورة البطاقة</span>
+              </button>
+            </div>
             <input
               type="text"
               required
@@ -679,6 +766,21 @@ export function PermitsGatesTab({
               ))}
             </select>
           </div>
+          {canEditTime && (
+            <div className="sm:w-44">
+              <label className="block text-[11px] font-semibold text-amber-300 mb-1 flex items-center gap-1">
+                <Clock className="w-3 h-3" />
+                <span>وقت الدخول (يدوي)</span>
+              </label>
+              <input
+                type="time"
+                value={manualEntryTime}
+                onChange={(e) => setManualEntryTime(e.target.value)}
+                title="اتركه فارغاً لاستخدام التوقيت الحالي تلقائياً"
+                className="w-full bg-slate-950/90 border border-amber-500/50 focus:border-amber-400 rounded-xl px-3 py-2.5 text-xs font-mono text-white outline-none"
+              />
+            </div>
+          )}
           <div className="flex-1">
             <label className="block text-[11px] font-semibold text-slate-400 mb-1">ملاحظات إضافية</label>
             <input
@@ -696,9 +798,18 @@ export function PermitsGatesTab({
             className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-teal-500 hover:from-sky-400 hover:to-teal-400 disabled:opacity-60 text-slate-950 font-extrabold text-xs transition flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            <span>{submitting ? 'جاري الإصدار...' : 'إصدار التصريح'}</span>
+            <span>{submitting ? 'جاري الحفظ...' : 'تسجيل الزيارة'}</span>
           </button>
         </div>
+
+        <IdCardCaptureSection
+          frontFile={idCardFrontFile}
+          backFile={idCardBackFile}
+          onFrontChange={setIdCardFrontFile}
+          onBackChange={setIdCardBackFile}
+          uploading={submitting && Boolean(idCardFrontFile || idCardBackFile)}
+          disabled={submitting}
+        />
       </form>
 
       {/* Filters & Movement Table */}
@@ -710,7 +821,6 @@ export function PermitsGatesTab({
                 { id: 'inside', label: `بالداخل (${insideCount})` },
                 { id: 'worker', label: 'عمال ومقاولون' },
                 { id: 'visitor', label: 'زوار' },
-                { id: 'vehicle', label: 'مركبات' },
                 { id: 'exit_permit', label: 'تصاريح خروج' },
                 { id: 'all', label: 'الكل' },
               ] as Array<{ id: CategoryFilter; label: string }>
@@ -739,6 +849,17 @@ export function PermitsGatesTab({
                 className="bg-slate-950/90 border border-slate-700 focus:border-teal-400 rounded-xl pr-8 pl-3 py-1.5 text-xs text-white outline-none w-52"
               />
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                setIdSearchInitial(search.trim() || fullName.trim());
+                setIdSearchOpen(true);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-teal-600/20 hover:bg-teal-600/35 border border-teal-500/35 text-teal-300 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              <span>بحث بالاسم عن البطاقة (Drive)</span>
+            </button>
             <button
               type="button"
               onClick={handleExportCsv}
@@ -797,6 +918,11 @@ export function PermitsGatesTab({
                         <div className="text-[11px] text-slate-500 font-mono">
                           {p.badgeNumber ? `بطاقة ${p.badgeNumber}` : p.idNumber || '—'}
                         </div>
+                        <IdCardLinksCell
+                          frontUrl={p.idCardFrontUrl}
+                          backUrl={p.idCardBackUrl}
+                          visitorName={p.fullName}
+                        />
                       </td>
                       <td className="py-3 px-3">
                         <div className="text-slate-200">{p.purpose}</div>
@@ -850,6 +976,16 @@ export function PermitsGatesTab({
                               </button>
                             </>
                           )}
+                          {canEditTime && (
+                            <button
+                              type="button"
+                              onClick={() => openEditPermit(p)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-sky-500/10 transition cursor-pointer"
+                              title="تعديل التوقيت يدوياً (المشرف وغرفة التحكم)"
+                            >
+                              <Clock className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           {isAdmin && (
                             <button
                               type="button"
@@ -870,6 +1006,129 @@ export function PermitsGatesTab({
           </div>
         )}
       </div>
+
+      {/* Edit Permit Time Modal (Supervisor & Control Room only) */}
+      {editPermit && canEditTime && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => !savingEdit && setEditPermit(null)}
+        >
+          <form
+            onSubmit={handleEditPermitSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="glass-panel rounded-2xl p-6 max-w-md w-full space-y-4 border border-sky-400/35"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
+              <div className="flex items-center gap-2 text-sky-300">
+                <Clock className="w-4 h-4" />
+                <div>
+                  <h3 className="text-sm font-extrabold text-white">تعديل توقيت التصريح</h3>
+                  <p className="text-[11px] text-slate-400 tabular-nums">
+                    {editPermit.fullName} · {editPermit.dateKey}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => setEditPermit(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-teal-300 mb-1">
+                    وقت الدخول *
+                  </label>
+                  <input
+                    type="time"
+                    required
+                    value={editEntryTime}
+                    onChange={(e) => setEditEntryTime(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 focus:border-teal-400 rounded-xl px-3 py-2 text-xs font-mono text-white outline-none"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] font-semibold text-emerald-300">
+                      وقت الخروج
+                    </label>
+                    {editExitTime && (
+                      <button
+                        type="button"
+                        onClick={() => setEditExitTime('')}
+                        className="text-[10px] text-red-300 hover:text-red-200 cursor-pointer"
+                      >
+                        مسح
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="time"
+                    value={editExitTime}
+                    onChange={(e) => setEditExitTime(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-mono text-white outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">الحالة</label>
+                <select
+                  value={editStatus}
+                  onChange={(e) => setEditStatus(e.target.value as GatePermit['status'])}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white outline-none"
+                >
+                  <option value="inside">بالداخل</option>
+                  <option value="exited">غادر</option>
+                  <option value="cancelled">ملغي</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">ملاحظات</label>
+                <input
+                  type="text"
+                  maxLength={400}
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 focus:border-sky-400 rounded-xl px-3 py-2 text-xs text-white outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => setEditPermit(null)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="px-5 py-2 rounded-xl bg-sky-400 hover:bg-sky-300 disabled:opacity-60 text-slate-950 text-xs font-extrabold cursor-pointer"
+              >
+                {savingEdit ? 'جاري الحفظ...' : 'حفظ التوقيت'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      <IdCardSearchModal
+        open={idSearchOpen}
+        initialQuery={idSearchInitial}
+        permits={permits}
+        onClose={() => setIdSearchOpen(false)}
+      />
     </div>
   );
 }

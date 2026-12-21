@@ -40,11 +40,29 @@ service cloud.firestore {
 
     function isAdmin() {
       return isBootstrappedAdmin()
-        || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+        || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)))
+        || (
+          isSignedIn()
+          && exists(/databases/$(database)/documents/members/$(request.auth.uid))
+          && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.active == true
+          && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'admin'
+        );
+    }
+
+    function isSupervisor() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/members/$(request.auth.uid))
+        && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.active == true
+        && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'supervisor';
     }
 
     function isAuthorizedMember() {
-      return isSignedIn();
+      return isAdmin()
+        || (isSignedIn()
+          && (
+            !exists(/databases/$(database)/documents/members/$(request.auth.uid))
+            || get(/databases/$(database)/documents/members/$(request.auth.uid)).data.active == true
+          ));
     }
 
     function isValidString(val, minLen, maxLen) {
@@ -155,6 +173,8 @@ service cloud.firestore {
         && isValidString(data.badgeNumber, 0, 30)
         && data.status in ['inside', 'exited', 'cancelled']
         && isValidString(data.notes, 0, 400)
+        && (!('idCardFrontUrl' in data) || isValidDrivePhotoUrl(data.idCardFrontUrl))
+        && (!('idCardBackUrl' in data) || isValidDrivePhotoUrl(data.idCardBackUrl))
         && isValidId(data.recordedByUid)
         && isValidString(data.recordedByName, 1, 120)
         && data.createdAt is timestamp
@@ -226,10 +246,35 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidDrivePhotoUrl(url) {
+      return url is string
+        && (
+          url.size() == 0
+          || (
+            url.size() >= 12
+            && url.size() <= 300
+            && url.matches('^https://drive\\.google\\.com/.*$')
+          )
+        );
+    }
+
+    function isValidOptionalPhotoUrls(data) {
+      return !('photoUrls' in data)
+        || (
+          data.photoUrls is list
+          && data.photoUrls.size() <= 5
+          && (data.photoUrls.size() < 1 || isValidDrivePhotoUrl(data.photoUrls[0]))
+          && (data.photoUrls.size() < 2 || isValidDrivePhotoUrl(data.photoUrls[1]))
+          && (data.photoUrls.size() < 3 || isValidDrivePhotoUrl(data.photoUrls[2]))
+          && (data.photoUrls.size() < 4 || isValidDrivePhotoUrl(data.photoUrls[3]))
+          && (data.photoUrls.size() < 5 || isValidDrivePhotoUrl(data.photoUrls[4]))
+        );
+    }
+
     function isValidIncident(data) {
       return isValidOrg(data)
         && isValidString(data.title, 2, 140)
-        && data.severity in ['low', 'medium', 'high']
+        && data.severity in ['low', 'medium', 'high', 'critical']
         && isValidString(data.zone, 1, 80)
         && isValidDateKey(data.dateKey)
         && isValidMonthKey(data.monthKey)
@@ -237,6 +282,7 @@ service cloud.firestore {
         && isValidString(data.description, 2, 800)
         && isValidString(data.actionTaken, 0, 500)
         && data.status in ['open', 'resolved']
+        && isValidOptionalPhotoUrls(data)
         && isValidId(data.recordedByUid)
         && isValidString(data.recordedByName, 1, 120)
         && data.createdAt is timestamp
@@ -265,6 +311,165 @@ service cloud.firestore {
         && isValidString(data.phone, 0, 32)
         && data.active is bool
         && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOfficialReport(data) {
+      return isValidOrg(data)
+        && data.reportType in ['warehouse_receipt', 'personal_exit_permit', 'items_exit_report', 'items_receipt_report']
+        && isValidString(data.docNumber, 0, 40)
+        && isValidString(data.docDate, 0, 10)
+        && isValidString(data.docDay, 0, 30)
+        && isOptionalTime(data.docTime)
+        && isValidDateKey(data.dateKey)
+        && isValidMonthKey(data.monthKey)
+        && isValidString(data.officerName, 0, 120)
+        && isValidString(data.partyPrimary, 0, 120)
+        && isValidString(data.partySecondary, 0, 120)
+        && isValidString(data.partyTertiary, 0, 120)
+        && isValidString(data.detailPrimary, 0, 200)
+        && isValidString(data.detailSecondary, 0, 200)
+        && isValidString(data.detailTertiary, 0, 300)
+        && isValidString(data.notes, 0, 1200)
+        && data.items is list && data.items.size() <= 40 && (data.items.size() == 0 || data.items[0] is map)
+        && isValidId(data.recordedByUid)
+        && isValidString(data.recordedByName, 1, 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGateHandover(data) {
+      return isValidOrg(data)
+        && isValidString(data.gate, 1, 100)
+        && isValidString(data.shift, 1, 100)
+        && isValidDateKey(data.dateKey)
+        && isValidMonthKey(data.monthKey)
+        && isValidTime(data.timeStr)
+        && data.gateCondition in ['normal', 'warning', 'issue']
+        && isValidString(data.statusDetails, 2, 800)
+        && isValidString(data.handedOverBy, 1, 120)
+        && isValidString(data.receivedBy, 1, 120)
+        && isValidString(data.custodyItems, 0, 300)
+        && (!('status' in data) || data.status in ['active', 'ended'])
+        && (!('endDateKey' in data) || (data.endDateKey is string && (data.endDateKey.size() == 0 || isValidDateKey(data.endDateKey))))
+        && (!('endTime' in data) || isOptionalTime(data.endTime))
+        && (!('durationNote' in data) || isValidString(data.durationNote, 0, 400))
+        && (!('reportedIncidentId' in data) || (data.reportedIncidentId is string && (data.reportedIncidentId.size() == 0 || isValidId(data.reportedIncidentId))))
+        && isValidId(data.recordedByUid)
+        && isValidString(data.recordedByName, 1, 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGateCustody(data) {
+      return isValidOrg(data)
+        && data.custodyType in ['money', 'package', 'documents', 'tools', 'other']
+        && isValidString(data.description, 1, 300)
+        && isValidString(data.gate, 1, 100)
+        && isValidString(data.fromPerson, 0, 120)
+        && isValidDateKey(data.dateKey)
+        && isValidMonthKey(data.monthKey)
+        && isValidTime(data.receivedTime)
+        && data.status in ['held', 'handed_over']
+        && isValidString(data.deliveredTo, 0, 120)
+        && data.deliveredDateKey is string && (data.deliveredDateKey.size() == 0 || isValidDateKey(data.deliveredDateKey))
+        && isOptionalTime(data.deliveredTime)
+        && isValidString(data.notes, 0, 300)
+        && isValidString(data.deliveredNotes, 0, 300)
+        && isValidId(data.recordedByUid)
+        && isValidString(data.recordedByName, 1, 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidResident(data) {
+      return isValidOrg(data)
+        && isValidString(data.fullName, 2, 120)
+        && data.residentType in ['resident', 'staff_vehicle', 'parent', 'other']
+        && isValidString(data.unitOrDept, 0, 120)
+        && isValidString(data.phone, 0, 32)
+        && isValidString(data.vehiclePlate, 0, 40)
+        && isValidString(data.vehicleModel, 0, 80)
+        && isValidString(data.vehicleColor, 0, 40)
+        && isValidString(data.stickerNumber, 0, 40)
+        && data.status in ['active', 'inactive']
+        && isValidString(data.notes, 0, 400)
+        && isValidId(data.recordedByUid)
+        && isValidString(data.recordedByName, 1, 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidResidentLog(data) {
+      return isValidOrg(data)
+        && isValidString(data.residentName, 2, 120)
+        && isValidString(data.buildingApt, 0, 120)
+        && data.movementType in ['exit', 'travel']
+        && isValidDateKey(data.dateKey)
+        && isValidMonthKey(data.monthKey)
+        && isValidTime(data.exitTime)
+        && data.returnDateKey is string && (data.returnDateKey.size() == 0 || isValidDateKey(data.returnDateKey))
+        && isOptionalTime(data.returnTime)
+        && isValidString(data.destination, 0, 160)
+        && data.status in ['out', 'returned']
+        && isValidString(data.notes, 0, 400)
+        && isValidId(data.recordedByUid)
+        && isValidString(data.recordedByName, 1, 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSecurityShift(data) {
+      return isValidOrg(data)
+        && data.unit in ['company_security', 'police_service']
+        && isValidString(data.personName, 2, 120)
+        && isValidString(data.postOrGate, 1, 100)
+        && isValidString(data.shiftLabel, 0, 100)
+        && isValidDateKey(data.dateKey)
+        && isValidMonthKey(data.monthKey)
+        && isValidTime(data.startTime)
+        && data.endDateKey is string && (data.endDateKey.size() == 0 || isValidDateKey(data.endDateKey))
+        && isOptionalTime(data.endTime)
+        && data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 2880
+        && data.status in ['on_duty', 'completed']
+        && isValidString(data.notes, 0, 400)
+        && isValidId(data.recordedByUid)
+        && isValidString(data.recordedByName, 1, 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHttpsPhotoUrl(url) {
+      return url is string
+        && (
+          url.size() == 0
+          || (
+            url.size() >= 12
+            && url.size() <= 500
+            && url.matches('^https://.*$')
+          )
+        );
+    }
+
+    function isValidStudentRecord(data) {
+      return isValidOrg(data)
+        && isValidString(data.name, 2, 120)
+        && isValidString(data.grade, 1, 40)
+        && isValidHttpsPhotoUrl(data.photoUrl)
+        && isValidString(data.gate, 0, 80)
+        && data.gateTags is list
+        && data.gateTags.size() <= 4
+        && (data.gateTags.size() == 0 || data.gateTags[0] is string)
+        && data.drivers is list
+        && data.drivers.size() <= 10
+        && (data.drivers.size() == 0 || data.drivers[0] is map)
+        && data.notes is list
+        && data.notes.size() <= 10
+        && (data.notes.size() == 0 || data.notes[0] is string)
+        && data.isCustom is bool
+        && isValidId(data.updatedByUid)
+        && isValidString(data.updatedByName, 1, 120)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -360,11 +565,21 @@ service cloud.firestore {
         && (
           isAdmin()
           || (
+            isSupervisor()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['checkInTime', 'checkOutTime', 'isLate', 'lateMinutes', 'status', 'notes', 'overtimeMinutes', 'overtimeReason', 'earlyReason', 'exitPermitTime', 'exitReturnTime', 'exitPermitReason', 'updatedAt'])
+          )
+          || (
             existing().status == 'in'
             && incoming().status == 'out'
             && incoming().diff(existing()).affectedKeys().hasOnly(['checkOutTime', 'status', 'notes', 'overtimeMinutes', 'overtimeReason', 'earlyReason', 'exitPermitTime', 'exitReturnTime', 'exitPermitReason', 'updatedAt'])
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['exitPermitTime']) || existing().get('exitPermitTime', '') == '')
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['exitReturnTime']) || existing().get('exitReturnTime', '') == '')
           )
-          || incoming().diff(existing()).affectedKeys().hasOnly(['overtimeMinutes', 'overtimeReason', 'earlyReason', 'exitPermitTime', 'exitReturnTime', 'exitPermitReason', 'updatedAt'])
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['overtimeMinutes', 'overtimeReason', 'earlyReason', 'exitPermitTime', 'exitReturnTime', 'exitPermitReason', 'updatedAt'])
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['exitPermitTime']) || existing().get('exitPermitTime', '') == '')
+            && (!incoming().diff(existing()).affectedKeys().hasAny(['exitReturnTime']) || existing().get('exitReturnTime', '') == '')
+          )
         );
       allow delete: if isAdmin() && isValidId(recordId);
     }
@@ -378,7 +593,7 @@ service cloud.firestore {
       allow create: if isAuthorizedMember()
         && isValidId(permitId)
         && incoming().keys().hasAll(['orgId', 'category', 'fullName', 'companyOrRelation', 'idNumber', 'phone', 'vehiclePlate', 'purpose', 'hostOrDepartment', 'gate', 'dateKey', 'monthKey', 'entryTime', 'exitTime', 'expectedHours', 'badgeNumber', 'status', 'notes', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['orgId', 'category', 'fullName', 'companyOrRelation', 'idNumber', 'phone', 'vehiclePlate', 'purpose', 'hostOrDepartment', 'gate', 'dateKey', 'monthKey', 'entryTime', 'exitTime', 'expectedHours', 'badgeNumber', 'status', 'notes', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'category', 'fullName', 'companyOrRelation', 'idNumber', 'phone', 'vehiclePlate', 'purpose', 'hostOrDepartment', 'gate', 'dateKey', 'monthKey', 'entryTime', 'exitTime', 'expectedHours', 'badgeNumber', 'status', 'notes', 'idCardFrontUrl', 'idCardBackUrl', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
         && isValidPermit(incoming())
         && incoming().recordedByUid == request.auth.uid
         && incoming().createdAt == request.time
@@ -393,9 +608,17 @@ service cloud.firestore {
         && (
           isAdmin()
           || (
+            isSupervisor()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['entryTime', 'exitTime', 'status', 'notes', 'vehiclePlate', 'hostOrDepartment', 'companyOrRelation', 'idCardFrontUrl', 'idCardBackUrl', 'updatedAt'])
+          )
+          || (
             existing().status == 'inside'
             && incoming().status in ['exited', 'cancelled']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['exitTime', 'status', 'notes', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['exitTime', 'status', 'notes', 'hostOrDepartment', 'companyOrRelation', 'updatedAt'])
+          )
+          || (
+            existing().status == 'inside'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['idCardFrontUrl', 'idCardBackUrl', 'updatedAt'])
           )
         );
       allow delete: if isAdmin() && isValidId(permitId);
@@ -440,7 +663,7 @@ service cloud.firestore {
         && isValidKeyLog(incoming())
         && incoming().recordedByUid == request.auth.uid
         && incoming().createdAt == request.time
-        && exists(/databases/$(database)/documents/keys/$(incoming().keyId));
+        && existsAfter(/databases/$(database)/documents/keys/$(incoming().keyId));
       allow update: if false;
       allow delete: if isAdmin() && isValidId(logId);
     }
@@ -468,6 +691,10 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin()
+          || (
+            isSupervisor()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['timeStr', 'result', 'notes', 'updatedAt'])
+          )
           || incoming().diff(existing()).affectedKeys().hasOnly(['result', 'notes', 'updatedAt'])
         );
       allow delete: if isAdmin() && isValidId(patrolId);
@@ -507,7 +734,7 @@ service cloud.firestore {
       allow create: if isAuthorizedMember()
         && isValidId(incidentId)
         && incoming().keys().hasAll(['orgId', 'title', 'severity', 'zone', 'dateKey', 'monthKey', 'timeStr', 'description', 'actionTaken', 'status', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['orgId', 'title', 'severity', 'zone', 'dateKey', 'monthKey', 'timeStr', 'description', 'actionTaken', 'status', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'title', 'severity', 'zone', 'dateKey', 'monthKey', 'timeStr', 'description', 'actionTaken', 'status', 'photoUrls', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
         && isValidIncident(incoming())
         && incoming().recordedByUid == request.auth.uid
         && incoming().createdAt == request.time
@@ -522,8 +749,12 @@ service cloud.firestore {
         && (
           isAdmin()
           || (
+            isSupervisor()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'severity', 'zone', 'timeStr', 'description', 'actionTaken', 'status', 'photoUrls', 'updatedAt'])
+          )
+          || (
             existing().status == 'open'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['actionTaken', 'status', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['actionTaken', 'status', 'photoUrls', 'updatedAt'])
           )
         );
       allow delete: if isAdmin() && isValidId(incidentId);
@@ -577,6 +808,251 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'role', 'purpose', 'phone', 'active', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(visitorId);
+    }
+
+    // ------------------------------------------------------------------
+    // 13. Saved Official Security Reports & Personal Exit Permits
+    // ------------------------------------------------------------------
+    match /official_reports/{reportId} {
+      allow get: if isAuthorizedMember() && isValidId(reportId);
+      allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
+      allow create: if isAuthorizedMember()
+        && isValidId(reportId)
+        && incoming().keys().hasAll(['orgId', 'reportType', 'docNumber', 'docDate', 'docDay', 'docTime', 'dateKey', 'monthKey', 'officerName', 'partyPrimary', 'partySecondary', 'partyTertiary', 'detailPrimary', 'detailSecondary', 'detailTertiary', 'notes', 'items', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'reportType', 'docNumber', 'docDate', 'docDay', 'docTime', 'dateKey', 'monthKey', 'officerName', 'partyPrimary', 'partySecondary', 'partyTertiary', 'detailPrimary', 'detailSecondary', 'detailTertiary', 'notes', 'items', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && isValidOfficialReport(incoming())
+        && incoming().recordedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAuthorizedMember()
+        && isValidId(reportId)
+        && isValidOfficialReport(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().recordedByUid == existing().recordedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().recordedByUid == request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['docNumber', 'docDate', 'docDay', 'docTime', 'officerName', 'partyPrimary', 'partySecondary', 'partyTertiary', 'detailPrimary', 'detailSecondary', 'detailTertiary', 'notes', 'items', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    // ------------------------------------------------------------------
+    // 14. Gate Status & Shift Handover Log (Delivery & Receipt)
+    // ------------------------------------------------------------------
+    match /gate_handovers/{handoverId} {
+      allow get: if isAuthorizedMember() && isValidId(handoverId);
+      allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
+      allow create: if isAuthorizedMember()
+        && isValidId(handoverId)
+        && incoming().keys().hasAll(['orgId', 'gate', 'shift', 'dateKey', 'monthKey', 'timeStr', 'gateCondition', 'statusDetails', 'handedOverBy', 'receivedBy', 'custodyItems', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'gate', 'shift', 'dateKey', 'monthKey', 'timeStr', 'gateCondition', 'statusDetails', 'handedOverBy', 'receivedBy', 'custodyItems', 'status', 'endDateKey', 'endTime', 'durationNote', 'reportedIncidentId', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && isValidGateHandover(incoming())
+        && incoming().recordedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAuthorizedMember()
+        && isValidId(handoverId)
+        && isValidGateHandover(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().recordedByUid == existing().recordedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isSupervisor()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['timeStr', 'gateCondition', 'statusDetails', 'handedOverBy', 'receivedBy', 'custodyItems', 'status', 'endDateKey', 'endTime', 'durationNote', 'reportedIncidentId', 'updatedAt'])
+          )
+          || (
+            existing().get('status', 'active') == 'active'
+            && incoming().status == 'ended'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endDateKey', 'endTime', 'durationNote', 'updatedAt'])
+          )
+          || (
+            existing().get('status', 'active') == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['durationNote', 'updatedAt'])
+          )
+          || (
+            existing().get('reportedIncidentId', '') == ''
+            && incoming().get('reportedIncidentId', '') != ''
+            && incoming().diff(existing()).affectedKeys().hasOnly(['reportedIncidentId', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/incidents/$(incoming().reportedIncidentId))
+          )
+        );
+      allow delete: if isAdmin() && isValidId(handoverId);
+    }
+
+    // ------------------------------------------------------------------
+    // 15. Gate Shift Custody Log (Cash / Packages / Temporary Items)
+    // ------------------------------------------------------------------
+    match /gate_custodies/{custodyId} {
+      allow get: if isAuthorizedMember() && isValidId(custodyId);
+      allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
+      allow create: if isAuthorizedMember()
+        && isValidId(custodyId)
+        && incoming().keys().hasAll(['orgId', 'custodyType', 'description', 'gate', 'fromPerson', 'dateKey', 'monthKey', 'receivedTime', 'status', 'deliveredTo', 'deliveredDateKey', 'deliveredTime', 'notes', 'deliveredNotes', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'custodyType', 'description', 'gate', 'fromPerson', 'dateKey', 'monthKey', 'receivedTime', 'status', 'deliveredTo', 'deliveredDateKey', 'deliveredTime', 'notes', 'deliveredNotes', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && isValidGateCustody(incoming())
+        && incoming().recordedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAuthorizedMember()
+        && isValidId(custodyId)
+        && isValidGateCustody(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().recordedByUid == existing().recordedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isSupervisor()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['custodyType', 'description', 'fromPerson', 'receivedTime', 'status', 'deliveredTo', 'deliveredDateKey', 'deliveredTime', 'notes', 'deliveredNotes', 'updatedAt'])
+          )
+          || (
+            existing().status == 'held'
+            && incoming().status == 'handed_over'
+            && incoming().deliveredTo.size() >= 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deliveredTo', 'deliveredDateKey', 'deliveredTime', 'deliveredNotes', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(custodyId);
+    }
+
+    // ------------------------------------------------------------------
+    // 16. Residents & Registered Vehicles Directory
+    // ------------------------------------------------------------------
+    match /residents/{residentId} {
+      allow get: if isAuthorizedMember() && isValidId(residentId);
+      allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
+      allow create: if isAuthorizedMember()
+        && isValidId(residentId)
+        && incoming().keys().hasAll(['orgId', 'fullName', 'residentType', 'unitOrDept', 'phone', 'vehiclePlate', 'vehicleModel', 'vehicleColor', 'stickerNumber', 'status', 'notes', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'fullName', 'residentType', 'unitOrDept', 'phone', 'vehiclePlate', 'vehicleModel', 'vehicleColor', 'stickerNumber', 'status', 'notes', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && isValidResident(incoming())
+        && incoming().recordedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAuthorizedMember()
+        && isValidId(residentId)
+        && isValidResident(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().recordedByUid == existing().recordedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isSupervisor()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'residentType', 'unitOrDept', 'phone', 'vehiclePlate', 'vehicleModel', 'vehicleColor', 'stickerNumber', 'status', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(residentId);
+    }
+
+    // ------------------------------------------------------------------
+    // 17. Resident Exit & Travel Logs
+    // ------------------------------------------------------------------
+    match /resident_logs/{logId} {
+      allow get: if isAuthorizedMember() && isValidId(logId);
+      allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
+      allow create: if isAuthorizedMember()
+        && isValidId(logId)
+        && incoming().keys().hasAll(['orgId', 'residentName', 'buildingApt', 'movementType', 'dateKey', 'monthKey', 'exitTime', 'returnDateKey', 'returnTime', 'destination', 'status', 'notes', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'residentName', 'buildingApt', 'movementType', 'dateKey', 'monthKey', 'exitTime', 'returnDateKey', 'returnTime', 'destination', 'status', 'notes', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && isValidResidentLog(incoming())
+        && incoming().recordedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAuthorizedMember()
+        && isValidId(logId)
+        && isValidResidentLog(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().recordedByUid == existing().recordedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isSupervisor()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['residentName', 'buildingApt', 'movementType', 'dateKey', 'monthKey', 'exitTime', 'returnDateKey', 'returnTime', 'destination', 'status', 'notes', 'updatedAt'])
+          )
+          || (
+            existing().status == 'out'
+            && incoming().status == 'returned'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'returnDateKey', 'returnTime', 'notes', 'updatedAt'])
+          )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['returnDateKey', 'destination', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(logId);
+    }
+
+    // ------------------------------------------------------------------
+    // 18. Security Company & Police Service Duty Shifts
+    // ------------------------------------------------------------------
+    match /security_shifts/{shiftId} {
+      allow get: if isAuthorizedMember() && isValidId(shiftId);
+      allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
+      allow create: if isAuthorizedMember()
+        && isValidId(shiftId)
+        && incoming().keys().hasAll(['orgId', 'unit', 'personName', 'postOrGate', 'shiftLabel', 'dateKey', 'monthKey', 'startTime', 'endDateKey', 'endTime', 'durationMinutes', 'status', 'notes', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'unit', 'personName', 'postOrGate', 'shiftLabel', 'dateKey', 'monthKey', 'startTime', 'endDateKey', 'endTime', 'durationMinutes', 'status', 'notes', 'recordedByUid', 'recordedByName', 'createdAt', 'updatedAt'])
+        && isValidSecurityShift(incoming())
+        && incoming().recordedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAuthorizedMember()
+        && isValidId(shiftId)
+        && isValidSecurityShift(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().recordedByUid == existing().recordedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isSupervisor()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['postOrGate', 'shiftLabel', 'startTime', 'endDateKey', 'endTime', 'durationMinutes', 'status', 'notes', 'updatedAt'])
+          )
+          || (
+            existing().status == 'on_duty'
+            && incoming().status == 'completed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['endDateKey', 'endTime', 'durationMinutes', 'status', 'notes', 'updatedAt'])
+          )
+          || (
+            existing().status == 'on_duty'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['postOrGate', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(shiftId);
+    }
+
+    // ------------------------------------------------------------------
+    // 19. Editable Student Profiles & Authorized Pickup Drivers
+    // ------------------------------------------------------------------
+    match /students/{studentId} {
+      allow get: if isAuthorizedMember() && isValidId(studentId);
+      allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
+      allow create: if (isAdmin() || isSupervisor())
+        && isValidId(studentId)
+        && incoming().keys().hasAll(['orgId', 'name', 'grade', 'photoUrl', 'gate', 'gateTags', 'drivers', 'notes', 'isCustom', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'name', 'grade', 'photoUrl', 'gate', 'gateTags', 'drivers', 'notes', 'isCustom', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt'])
+        && isValidStudentRecord(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if (isAdmin() || isSupervisor())
+        && isValidId(studentId)
+        && isValidStudentRecord(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().isCustom == existing().isCustom
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'grade', 'photoUrl', 'gate', 'gateTags', 'drivers', 'notes', 'updatedByUid', 'updatedByName', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(studentId);
     }
   }
 }

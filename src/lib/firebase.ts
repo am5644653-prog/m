@@ -1,14 +1,44 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  initializeFirestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = initializeFirestore(
+  app,
+  { experimentalAutoDetectLongPolling: true },
+  firebaseConfig.firestoreDatabaseId,
+);
 export const auth = getAuth(app);
+
+export const WORKSPACE_SCOPES = [
+  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/spreadsheets',
+] as const;
+
 export const googleProvider = new GoogleAuthProvider();
+WORKSPACE_SCOPES.forEach((scope) => googleProvider.addScope(scope));
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// In-memory only cache for Google Workspace OAuth access token (never persisted to storage)
+let cachedDriveToken: string | null = null;
+
+export function setDriveAccessToken(token: string | null): void {
+  cachedDriveToken = token;
+}
+
+export function getCachedDriveToken(): string | null {
+  return cachedDriveToken;
+}
+
+export function clearDriveAccessToken(): void {
+  cachedDriveToken = null;
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -63,17 +93,32 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<boolean> {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-    return true;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+  const maxAttempts = 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      await getDocFromServer(doc(db, 'test', 'connection'));
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message.toLowerCase() : '';
+      const isOffline =
+        message.includes('the client is offline') ||
+        message.includes('unavailable') ||
+        message.includes('network');
+      if (!isOffline) {
+        // Permission denied confirms the server is reachable under default-deny rules
+        return true;
+      }
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        continue;
+      }
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        console.error('Please check your Firebase configuration.');
+      }
       return false;
     }
-    // Permission denied simply confirms server reachability under default-deny rules
-    return true;
   }
+  return false;
 }
 
 export function createSafeId(prefix: string): string {

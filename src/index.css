@@ -12,11 +12,18 @@
 
 @layer base {
   html {
-    direction: rtl;
     background-color: #070d1f;
     color: #f8fafc;
     font-family: "Cairo", ui-sans-serif, system-ui, sans-serif;
     scroll-behavior: smooth;
+  }
+
+  html[dir="rtl"] {
+    direction: rtl;
+  }
+
+  html[dir="ltr"] {
+    direction: ltr;
   }
 
   body {
@@ -112,6 +119,12 @@
     margin: 0 !important;
     background: #ffffff !important;
     color: #0f172a !important;
+  }
+
+  #a4-document.official-report-a4 {
+    border: none !important;
+    padding: 0 !important;
+    min-height: 280mm !important;
   }
 
   @page {

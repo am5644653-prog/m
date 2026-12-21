@@ -2,16 +2,19 @@ import { useMemo, useState } from 'react';
 import {
   Briefcase,
   CheckCircle2,
+  Clock,
   ClockAlert,
   DoorOpen,
   Download,
   HardHat,
   ListPlus,
+  Lock,
   LogOut,
   Pencil,
   Plus,
   RotateCcw,
   Search,
+  ShieldCheck,
   Timer,
   Trash2,
   Upload,
@@ -25,6 +28,7 @@ import type {
   AttendanceRecord,
   AttendanceRoleType,
   CampusSettings,
+  GatePermit,
   RosterPerson,
 } from '../types';
 import {
@@ -40,6 +44,8 @@ import {
   extractShiftStartTime,
 } from '../lib/time';
 import { normalizeArabicName, PRESET_STAFF_LIST, PRESET_WORKERS_LIST } from '../lib/defaultWorkers';
+import { COMPANY_SECURITY_LIST, POLICE_SERVICE_LIST } from '../lib/defaultSecurity';
+import { findActiveVehicleMissionForPerson } from '../lib/smartLinks';
 
 interface AttendanceTabProps {
   todayKey: string;
@@ -47,8 +53,10 @@ interface AttendanceTabProps {
   settings: CampusSettings;
   operator: ActiveOperator;
   isAdmin: boolean;
+  canEditTime: boolean;
   records: AttendanceRecord[];
   roster: RosterPerson[];
+  vehiclePermits?: GatePermit[];
   onCheckIn: (payload: {
     personName: string;
     department: string;
@@ -58,7 +66,18 @@ interface AttendanceTabProps {
     notes: string;
     lateThreshold?: string;
   }) => Promise<void>;
-  onCheckOut: (record: AttendanceRecord) => Promise<void>;
+  onCheckOut: (record: AttendanceRecord, customCheckOutTime?: string) => Promise<void>;
+  onUpdateTimes: (
+    record: AttendanceRecord,
+    next: {
+      checkInTime: string;
+      checkOutTime: string;
+      exitPermitTime?: string;
+      exitReturnTime?: string;
+      notes?: string;
+      lateThreshold?: string;
+    },
+  ) => Promise<void>;
   onUpdateOvertime: (
     record: AttendanceRecord,
     overtimeMinutes: number,
@@ -110,10 +129,13 @@ export function AttendanceTab({
   settings,
   operator,
   isAdmin,
+  canEditTime,
   records,
   roster,
+  vehiclePermits = [],
   onCheckIn,
   onCheckOut,
+  onUpdateTimes,
   onUpdateOvertime,
   onUpdateEarlyReason,
   onUpdateExitPermit,
@@ -157,6 +179,8 @@ export function AttendanceTab({
   const [savingBulk, setSavingBulk] = useState(false);
   const [importingPreset, setImportingPreset] = useState(false);
   const [importingPresetStaff, setImportingPresetStaff] = useState(false);
+  const [importingCompanySec, setImportingCompanySec] = useState(false);
+  const [importingPolice, setImportingPolice] = useState(false);
 
   // Edit roster person modal state
   const [editingPerson, setEditingPerson] = useState<RosterPerson | null>(null);
@@ -353,7 +377,49 @@ export function AttendanceTab({
     }
   };
 
-  const activeTime = /^\d{2}:\d{2}$/.test(customTime) ? customTime : nowTimeStr;
+  // Manual Time Edit modal state (Supervisor & Control Room only)
+  const [editTimeRec, setEditTimeRec] = useState<AttendanceRecord | null>(null);
+  const [editTimeThreshold, setEditTimeThreshold] = useState<string>(settings.lateThreshold);
+  const [editInTime, setEditInTime] = useState('');
+  const [editOutTime, setEditOutTime] = useState('');
+  const [editExitTime, setEditExitTime] = useState('');
+  const [editReturnTime, setEditReturnTime] = useState('');
+  const [editTimeNotes, setEditTimeNotes] = useState('');
+  const [savingTime, setSavingTime] = useState(false);
+
+  const openEditTimeModal = (rec: AttendanceRecord, person?: RosterPerson | null) => {
+    if (!canEditTime) return;
+    setEditTimeRec(rec);
+    setEditTimeThreshold(extractShiftStartTime(person?.shift) || settings.lateThreshold);
+    setEditInTime(rec.checkInTime);
+    setEditOutTime(rec.checkOutTime || '');
+    setEditExitTime(rec.exitPermitTime || '');
+    setEditReturnTime(rec.exitReturnTime || '');
+    setEditTimeNotes(rec.notes || '');
+  };
+
+  const handleEditTimeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTimeRec || !canEditTime || !/^\d{2}:\d{2}$/.test(editInTime)) return;
+    setSavingTime(true);
+    try {
+      await onUpdateTimes(editTimeRec, {
+        checkInTime: editInTime,
+        checkOutTime: editOutTime.trim(),
+        exitPermitTime: editTimeRec.exitPermitTime || editExitTime ? editExitTime.trim() : undefined,
+        exitReturnTime: editTimeRec.exitPermitTime || editExitTime ? editReturnTime.trim() : undefined,
+        notes: editTimeNotes,
+        lateThreshold: editTimeThreshold,
+      });
+      setEditTimeRec(null);
+    } catch {
+      // Error surfaced via toast & logging in parent handler
+    } finally {
+      setSavingTime(false);
+    }
+  };
+
+  const activeTime = canEditTime && /^\d{2}:\d{2}$/.test(customTime) ? customTime : nowTimeStr;
 
   const switchGroup = (next: AttendanceGroup) => {
     setGroup(next);
@@ -535,7 +601,8 @@ export function AttendanceTab({
   const handleQuickCheckOut = async (rec: AttendanceRecord) => {
     setBusyId(rec.id);
     try {
-      await onCheckOut(rec);
+      const manualOut = canEditTime && /^\d{2}:\d{2}$/.test(customTime) ? customTime : undefined;
+      await onCheckOut(rec, manualOut);
     } finally {
       setBusyId(null);
     }
@@ -667,6 +734,48 @@ export function AttendanceTab({
       await onBulkAddRoster(items);
     } finally {
       setImportingPresetStaff(false);
+    }
+  };
+
+  const handleImportCompanySecurity = async () => {
+    setImportingCompanySec(true);
+    try {
+      const existingNames = new Set(
+        roster.map((p) => normalizeArabicName(p.fullName)),
+      );
+      const items = COMPANY_SECURITY_LIST.filter(
+        (s) => !existingNames.has(normalizeArabicName(s.fullName)),
+      ).map((s) => ({
+        fullName: s.fullName,
+        department: 'أمن الشركة',
+        group: 'staff' as AttendanceGroup,
+        roleType: 'staff' as AttendanceRoleType,
+      }));
+      if (items.length === 0) return;
+      await onBulkAddRoster(items);
+    } finally {
+      setImportingCompanySec(false);
+    }
+  };
+
+  const handleImportPoliceService = async () => {
+    setImportingPolice(true);
+    try {
+      const existingNames = new Set(
+        roster.map((p) => normalizeArabicName(p.fullName)),
+      );
+      const items = POLICE_SERVICE_LIST.filter(
+        (s) => !existingNames.has(normalizeArabicName(s.fullName)),
+      ).map((s) => ({
+        fullName: s.fullName,
+        department: 'خدمة الشرطة',
+        group: 'staff' as AttendanceGroup,
+        roleType: 'staff' as AttendanceRoleType,
+      }));
+      if (items.length === 0) return;
+      await onBulkAddRoster(items);
+    } finally {
+      setImportingPolice(false);
     }
   };
 
@@ -880,6 +989,56 @@ export function AttendanceTab({
                     : summaryCounts.staffRosterCount >= PRESET_STAFF_LIST.length
                       ? `تحديث قائمة الموظفين (${PRESET_STAFF_LIST.length})`
                       : `استيراد / تحديث الموظفين (${PRESET_STAFF_LIST.length})`}
+                </span>
+              </button>
+            </div>
+
+            <div className="glass-panel rounded-2xl p-5 border border-amber-500/35 flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1">
+                <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-amber-300" />
+                  <span>قائمة أمن الشركة ({COMPANY_SECURITY_LIST.length} أسماء)</span>
+                </h3>
+                <p className="text-xs text-slate-300">
+                  عبدالكريم جابر · بهاءالدين ابراهيم · ياسر حلمي · مصطفي محمد · محمد عبدالجواد · أحمد محمد حمزاوي · أيسر عطانه
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={importingCompanySec}
+                onClick={handleImportCompanySecurity}
+                className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 font-extrabold text-xs flex items-center gap-2 whitespace-nowrap cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                <span>
+                  {importingCompanySec
+                    ? 'جاري الاستيراد...'
+                    : `استيراد أمن الشركة (${COMPANY_SECURITY_LIST.length})`}
+                </span>
+              </button>
+            </div>
+
+            <div className="glass-panel rounded-2xl p-5 border border-indigo-500/35 flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1">
+                <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-indigo-300" />
+                  <span>قائمة خدمة الشرطة ({POLICE_SERVICE_LIST.length} أسماء)</span>
+                </h3>
+                <p className="text-xs text-slate-300">
+                  حبشي محمود · محمد حمدي · احمد سعيد · السيد عبدالعليم · عمر أشرف · خالد عجمى · اكرم شعبان محمد
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={importingPolice}
+                onClick={handleImportPoliceService}
+                className="px-4 py-2.5 rounded-xl bg-indigo-400 hover:bg-indigo-300 disabled:opacity-60 text-slate-950 font-extrabold text-xs flex items-center gap-2 whitespace-nowrap cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                <span>
+                  {importingPolice
+                    ? 'جاري الاستيراد...'
+                    : `استيراد خدمة الشرطة (${POLICE_SERVICE_LIST.length})`}
                 </span>
               </button>
             </div>
@@ -1276,16 +1435,37 @@ export function AttendanceTab({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                  <span>وقت:</span>
-                  <input
-                    type="time"
-                    value={customTime}
-                    onChange={(e) => setCustomTime(e.target.value)}
-                    title="اتركه فارغاً لاستخدام التوقيت الحالي تلقائياً"
-                    className="bg-slate-950/90 border border-slate-700 rounded-xl px-2 py-1.5 text-xs font-mono text-white outline-none"
-                  />
-                </div>
+                {canEditTime ? (
+                  <div className="flex items-center gap-1.5 text-[11px] text-amber-300 font-semibold">
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>وقت يدوي:</span>
+                    <input
+                      type="time"
+                      value={customTime}
+                      onChange={(e) => setCustomTime(e.target.value)}
+                      title="اتركه فارغاً لاستخدام التوقيت الحالي تلقائياً (متاح للمشرف وغرفة التحكم فقط)"
+                      className="bg-slate-950/90 border border-amber-500/50 focus:border-amber-400 rounded-xl px-2 py-1.5 text-xs font-mono text-white outline-none"
+                    />
+                    {customTime && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomTime('')}
+                        className="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                        title="العودة للوقت التلقائي الآن"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-950/70 border border-slate-800 text-[11px] text-slate-400 font-mono tabular-nums"
+                    title="إدخال أو تعديل الوقت يدوياً متاح للمشرف وغرفة التحكم فقط"
+                  >
+                    <Lock className="w-3 h-3 text-slate-500" />
+                    <span>الوقت تلقائي: {nowTimeStr}</span>
+                  </div>
+                )}
                 <select
                   value={gate}
                   onChange={(e) => setGate(e.target.value)}
@@ -1445,56 +1625,78 @@ export function AttendanceTab({
                             })()}
                           </td>
                           <td className="py-2.5 px-3 max-w-[220px]">
-                            {!rec ? (
-                              <span className="text-slate-600">—</span>
-                            ) : rec.exitPermitTime ? (
-                              <div className="space-y-1">
-                                <button
-                                  type="button"
-                                  onClick={() => openExitPermitModal(rec)}
-                                  className="text-right block max-w-full cursor-pointer group"
-                                  title={rec.exitPermitReason || 'تعديل تصريح الخروج والعودة'}
-                                >
-                                  <div className="inline-flex items-center gap-1 font-mono tabular-nums font-bold text-[11px] whitespace-nowrap">
-                                    <DoorOpen className={`w-3.5 h-3.5 shrink-0 ${rec.exitReturnTime ? 'text-emerald-400' : 'text-amber-300'}`} />
-                                    {rec.exitReturnTime ? (
-                                      <span className="text-emerald-300 group-hover:text-emerald-200">
-                                        {rec.exitPermitTime} ← {rec.exitReturnTime}
-                                      </span>
-                                    ) : (
-                                      <span className="text-amber-300 group-hover:text-amber-200">
-                                        خروج {rec.exitPermitTime}
-                                      </span>
+                            {(() => {
+                              const liveMission = rec
+                                ? findActiveVehicleMissionForPerson(rec.personName, vehiclePermits)
+                                : null;
+                              const missionPill = liveMission ? (
+                                <div className="mb-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-violet-500/20 border border-violet-400/40 text-violet-200 text-[10px] font-bold whitespace-nowrap">
+                                  <span>
+                                    مأمورية سيارة {liveMission.vehiclePlate || ''}
+                                    {liveMission.companyOrRelation
+                                      ? ` (${liveMission.companyOrRelation})`
+                                      : ''}
+                                  </span>
+                                </div>
+                              ) : null;
+
+                              if (!rec) return <span className="text-slate-600">—</span>;
+                              if (rec.exitPermitTime) {
+                                return (
+                                  <div className="space-y-1">
+                                    {missionPill}
+                                    <button
+                                      type="button"
+                                      onClick={() => openExitPermitModal(rec)}
+                                      className="text-right block max-w-full cursor-pointer group"
+                                      title={rec.exitPermitReason || 'تعديل تصريح الخروج والعودة'}
+                                    >
+                                      <div className="inline-flex items-center gap-1 font-mono tabular-nums font-bold text-[11px] whitespace-nowrap">
+                                        <DoorOpen className={`w-3.5 h-3.5 shrink-0 ${rec.exitReturnTime ? 'text-emerald-400' : 'text-amber-300'}`} />
+                                        {rec.exitReturnTime ? (
+                                          <span className="text-emerald-300 group-hover:text-emerald-200">
+                                            {rec.exitPermitTime} ← {rec.exitReturnTime}
+                                          </span>
+                                        ) : (
+                                          <span className="text-amber-300 group-hover:text-amber-200">
+                                            خروج {rec.exitPermitTime}
+                                          </span>
+                                        )}
+                                      </div>
+                                      {rec.exitPermitReason && (
+                                        <div className="text-[11px] text-slate-300 truncate max-w-[195px]">
+                                          {rec.exitPermitReason}
+                                        </div>
+                                      )}
+                                    </button>
+                                    {!rec.exitReturnTime && (
+                                      <button
+                                        type="button"
+                                        disabled={Boolean(isBusy)}
+                                        onClick={() => handleQuickExitReturn(rec)}
+                                        className="px-2 py-0.5 rounded-md bg-emerald-600/20 hover:bg-emerald-600 border border-emerald-500/40 text-emerald-300 hover:text-white text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition disabled:opacity-50"
+                                      >
+                                        <RotateCcw className="w-3 h-3" />
+                                        <span>تسجيل عودة</span>
+                                      </button>
                                     )}
                                   </div>
-                                  {rec.exitPermitReason && (
-                                    <div className="text-[11px] text-slate-300 truncate max-w-[195px]">
-                                      {rec.exitPermitReason}
-                                    </div>
-                                  )}
-                                </button>
-                                {!rec.exitReturnTime && (
+                                );
+                              }
+                              return (
+                                <div className="space-y-1">
+                                  {missionPill}
                                   <button
                                     type="button"
-                                    disabled={Boolean(isBusy)}
-                                    onClick={() => handleQuickExitReturn(rec)}
-                                    className="px-2 py-0.5 rounded-md bg-emerald-600/20 hover:bg-emerald-600 border border-emerald-500/40 text-emerald-300 hover:text-white text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition disabled:opacity-50"
+                                    onClick={() => openExitPermitModal(rec)}
+                                    className="px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-violet-500/20 text-slate-300 hover:text-violet-200 text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition"
                                   >
-                                    <RotateCcw className="w-3 h-3" />
-                                    <span>تسجيل عودة</span>
+                                    <DoorOpen className="w-3 h-3" />
+                                    <span>+ تصريح خروج</span>
                                   </button>
-                                )}
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => openExitPermitModal(rec)}
-                                className="px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-violet-500/20 text-slate-300 hover:text-violet-200 text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition"
-                              >
-                                <DoorOpen className="w-3 h-3" />
-                                <span>+ تصريح خروج</span>
-                              </button>
-                            )}
+                                </div>
+                              );
+                            })()}
                           </td>
                           {group === 'worker' && (
                             <td className="py-2.5 px-3 max-w-[200px]">
@@ -1556,6 +1758,16 @@ export function AttendanceTab({
                                   <CheckCircle2 className="w-3.5 h-3.5" />
                                   <span>مكتمل</span>
                                 </span>
+                              )}
+                              {rec && canEditTime && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditTimeModal(rec, person)}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-sky-500/10 cursor-pointer"
+                                  title="تعديل الوقت يدوياً (المشرف وغرفة التحكم)"
+                                >
+                                  <Clock className="w-3.5 h-3.5" />
+                                </button>
                               )}
                               {isAdmin && (
                                 <button
@@ -1658,54 +1870,78 @@ export function AttendanceTab({
                           })()}
                         </td>
                         <td className="py-2.5 px-3 max-w-[220px]">
-                          {rec.exitPermitTime ? (
-                            <div className="space-y-1">
-                              <button
-                                type="button"
-                                onClick={() => openExitPermitModal(rec)}
-                                className="text-right block max-w-full cursor-pointer group"
-                                title={rec.exitPermitReason || 'تعديل تصريح الخروج والعودة'}
-                              >
-                                <div className="inline-flex items-center gap-1 font-mono tabular-nums font-bold text-[11px] whitespace-nowrap">
-                                  <DoorOpen className={`w-3.5 h-3.5 shrink-0 ${rec.exitReturnTime ? 'text-emerald-400' : 'text-amber-300'}`} />
-                                  {rec.exitReturnTime ? (
-                                    <span className="text-emerald-300 group-hover:text-emerald-200">
-                                      {rec.exitPermitTime} ← {rec.exitReturnTime}
-                                    </span>
-                                  ) : (
-                                    <span className="text-amber-300 group-hover:text-amber-200">
-                                      خروج {rec.exitPermitTime}
-                                    </span>
+                          {(() => {
+                            const liveMission = findActiveVehicleMissionForPerson(
+                              rec.personName,
+                              vehiclePermits,
+                            );
+                            const missionPill = liveMission ? (
+                              <div className="mb-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-violet-500/20 border border-violet-400/40 text-violet-200 text-[10px] font-bold whitespace-nowrap">
+                                <span>
+                                  مأمورية سيارة {liveMission.vehiclePlate || ''}
+                                  {liveMission.companyOrRelation
+                                    ? ` (${liveMission.companyOrRelation})`
+                                    : ''}
+                                </span>
+                              </div>
+                            ) : null;
+
+                            if (rec.exitPermitTime) {
+                              return (
+                                <div className="space-y-1">
+                                  {missionPill}
+                                  <button
+                                    type="button"
+                                    onClick={() => openExitPermitModal(rec)}
+                                    className="text-right block max-w-full cursor-pointer group"
+                                    title={rec.exitPermitReason || 'تعديل تصريح الخروج والعودة'}
+                                  >
+                                    <div className="inline-flex items-center gap-1 font-mono tabular-nums font-bold text-[11px] whitespace-nowrap">
+                                      <DoorOpen className={`w-3.5 h-3.5 shrink-0 ${rec.exitReturnTime ? 'text-emerald-400' : 'text-amber-300'}`} />
+                                      {rec.exitReturnTime ? (
+                                        <span className="text-emerald-300 group-hover:text-emerald-200">
+                                          {rec.exitPermitTime} ← {rec.exitReturnTime}
+                                        </span>
+                                      ) : (
+                                        <span className="text-amber-300 group-hover:text-amber-200">
+                                          خروج {rec.exitPermitTime}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {rec.exitPermitReason && (
+                                      <div className="text-[11px] text-slate-300 truncate max-w-[195px]">
+                                        {rec.exitPermitReason}
+                                      </div>
+                                    )}
+                                  </button>
+                                  {!rec.exitReturnTime && (
+                                    <button
+                                      type="button"
+                                      disabled={busyId === rec.id}
+                                      onClick={() => handleQuickExitReturn(rec)}
+                                      className="px-2 py-0.5 rounded-md bg-emerald-600/20 hover:bg-emerald-600 border border-emerald-500/40 text-emerald-300 hover:text-white text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition disabled:opacity-50"
+                                    >
+                                      <RotateCcw className="w-3 h-3" />
+                                      <span>تسجيل عودة</span>
+                                    </button>
                                   )}
                                 </div>
-                                {rec.exitPermitReason && (
-                                  <div className="text-[11px] text-slate-300 truncate max-w-[195px]">
-                                    {rec.exitPermitReason}
-                                  </div>
-                                )}
-                              </button>
-                              {!rec.exitReturnTime && (
+                              );
+                            }
+                            return (
+                              <div className="space-y-1">
+                                {missionPill}
                                 <button
                                   type="button"
-                                  disabled={busyId === rec.id}
-                                  onClick={() => handleQuickExitReturn(rec)}
-                                  className="px-2 py-0.5 rounded-md bg-emerald-600/20 hover:bg-emerald-600 border border-emerald-500/40 text-emerald-300 hover:text-white text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition disabled:opacity-50"
+                                  onClick={() => openExitPermitModal(rec)}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-violet-500/20 text-slate-300 hover:text-violet-200 text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition"
                                 >
-                                  <RotateCcw className="w-3 h-3" />
-                                  <span>تسجيل عودة</span>
+                                  <DoorOpen className="w-3 h-3" />
+                                  <span>+ تصريح خروج</span>
                                 </button>
-                              )}
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => openExitPermitModal(rec)}
-                              className="px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-violet-500/20 text-slate-300 hover:text-violet-200 text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition"
-                            >
-                              <DoorOpen className="w-3 h-3" />
-                              <span>+ تصريح خروج</span>
-                            </button>
-                          )}
+                              </div>
+                            );
+                          })()}
                         </td>
                         {group === 'worker' && (
                           <td className="py-2.5 px-3 max-w-[200px]">
@@ -1751,6 +1987,16 @@ export function AttendanceTab({
                               </button>
                             ) : (
                               <span className="text-[11px] text-slate-500">مكتمل</span>
+                            )}
+                            {canEditTime && (
+                              <button
+                                type="button"
+                                onClick={() => openEditTimeModal(rec, null)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-sky-500/10 cursor-pointer"
+                                title="تعديل الوقت يدوياً (المشرف وغرفة التحكم)"
+                              >
+                                <Clock className="w-3.5 h-3.5" />
+                              </button>
                             )}
                             {isAdmin && (
                               <button
@@ -2210,33 +2456,49 @@ export function AttendanceTab({
                   <label className="block text-[11px] font-semibold text-violet-300 mb-1">
                     وقت الخروج *
                   </label>
-                  <input
-                    type="time"
-                    required
-                    value={exitTimeInput}
-                    onChange={(e) => setExitTimeInput(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-700 focus:border-violet-400 rounded-xl px-3 py-2 text-xs font-mono text-white outline-none"
-                  />
+                  {canEditTime ? (
+                    <input
+                      type="time"
+                      required
+                      value={exitTimeInput}
+                      onChange={(e) => setExitTimeInput(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-700 focus:border-violet-400 rounded-xl px-3 py-2 text-xs font-mono text-white outline-none"
+                    />
+                  ) : (
+                    <div className="w-full bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono text-slate-300 flex items-center justify-between">
+                      <span>{exitPermitRec.exitPermitTime || nowTimeStr}</span>
+                      <Lock className="w-3 h-3 text-slate-500" />
+                    </div>
+                  )}
                 </div>
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="text-[11px] font-semibold text-emerald-300">
                       وقت العودة
                     </label>
-                    <button
-                      type="button"
-                      onClick={() => setReturnTimeInput(nowTimeStr)}
-                      className="text-[10px] font-mono text-emerald-400 hover:text-emerald-300 cursor-pointer"
-                    >
-                      الآن ({nowTimeStr})
-                    </button>
+                    {!exitPermitRec.exitReturnTime && (
+                      <button
+                        type="button"
+                        onClick={() => setReturnTimeInput(nowTimeStr)}
+                        className="text-[10px] font-mono text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                      >
+                        الآن ({nowTimeStr})
+                      </button>
+                    )}
                   </div>
-                  <input
-                    type="time"
-                    value={returnTimeInput}
-                    onChange={(e) => setReturnTimeInput(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-mono text-white outline-none"
-                  />
+                  {canEditTime ? (
+                    <input
+                      type="time"
+                      value={returnTimeInput}
+                      onChange={(e) => setReturnTimeInput(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-mono text-white outline-none"
+                    />
+                  ) : (
+                    <div className="w-full bg-slate-950/60 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono text-slate-300 flex items-center justify-between">
+                      <span>{exitPermitRec.exitReturnTime || returnTimeInput || 'لم يعد بعد'}</span>
+                      <Lock className="w-3 h-3 text-slate-500" />
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -2281,7 +2543,7 @@ export function AttendanceTab({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-              {exitPermitRec.exitPermitTime ? (
+              {exitPermitRec.exitPermitTime && canEditTime ? (
                 <button
                   type="button"
                   disabled={savingExitPermit}
@@ -2310,6 +2572,154 @@ export function AttendanceTab({
                   {savingExitPermit ? 'جاري الحفظ...' : 'حفظ التصريح'}
                 </button>
               </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Manual Attendance Time Edit Modal (Supervisor & Control Room only) */}
+      {editTimeRec && canEditTime && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => !savingTime && setEditTimeRec(null)}
+        >
+          <form
+            onSubmit={handleEditTimeSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="glass-panel rounded-2xl p-6 max-w-md w-full space-y-4 border border-sky-400/35"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
+              <div className="flex items-center gap-2 text-sky-300">
+                <Clock className="w-4 h-4" />
+                <div>
+                  <h3 className="text-sm font-extrabold text-white">تعديل التوقيت يدوياً</h3>
+                  <p className="text-[11px] text-slate-400 tabular-nums">
+                    {editTimeRec.personName} · {editTimeRec.dateKey} (الموعد: {editTimeThreshold})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={savingTime}
+                onClick={() => setEditTimeRec(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-teal-300 mb-1">
+                    وقت الحضور *
+                  </label>
+                  <input
+                    type="time"
+                    required
+                    value={editInTime}
+                    onChange={(e) => setEditInTime(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 focus:border-teal-400 rounded-xl px-3 py-2 text-xs font-mono text-white outline-none"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] font-semibold text-emerald-300">
+                      وقت الانصراف
+                    </label>
+                    {editOutTime && (
+                      <button
+                        type="button"
+                        onClick={() => setEditOutTime('')}
+                        className="text-[10px] text-red-300 hover:text-red-200 cursor-pointer"
+                      >
+                        مسح
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="time"
+                    value={editOutTime}
+                    onChange={(e) => setEditOutTime(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-mono text-white outline-none"
+                  />
+                </div>
+              </div>
+
+              {/^\d{2}:\d{2}$/.test(editInTime) && (
+                <div className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-[11px] tabular-nums">
+                  {(() => {
+                    const late = computeLateMinutes(editInTime, editTimeThreshold);
+                    if (late > 0) {
+                      return <span className="text-amber-300 font-bold">سيُحتسب: تأخير {late} دقيقة</span>;
+                    }
+                    const early = computeEarlyMinutes(editInTime, editTimeThreshold);
+                    if (early > 0) {
+                      return <span className="text-sky-300 font-bold">سيُحتسب: حضور مبكر {early} دقيقة</span>;
+                    }
+                    return <span className="text-emerald-300 font-bold">سيُحتسب: في الموعد تماماً</span>;
+                  })()}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3 pt-1 border-t border-slate-800/60">
+                <div>
+                  <label className="block text-[11px] font-semibold text-violet-300 mb-1">
+                    تصريح خروج (اختياري)
+                  </label>
+                  <input
+                    type="time"
+                    value={editExitTime}
+                    onChange={(e) => setEditExitTime(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 focus:border-violet-400 rounded-xl px-3 py-2 text-xs font-mono text-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-violet-300 mb-1">
+                    وقت العودة (اختياري)
+                  </label>
+                  <input
+                    type="time"
+                    value={editReturnTime}
+                    onChange={(e) => setEditReturnTime(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 focus:border-violet-400 rounded-xl px-3 py-2 text-xs font-mono text-white outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                  ملاحظة / سبب التعديل
+                </label>
+                <input
+                  type="text"
+                  maxLength={400}
+                  value={editTimeNotes}
+                  onChange={(e) => setEditTimeNotes(e.target.value)}
+                  placeholder="مثال: تصحيح توقيت الدخول بمعرفة المشرف..."
+                  className="w-full bg-slate-950 border border-slate-700 focus:border-sky-400 rounded-xl px-3 py-2 text-xs text-white outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={savingTime}
+                onClick={() => setEditTimeRec(null)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={savingTime}
+                className="px-5 py-2 rounded-xl bg-sky-400 hover:bg-sky-300 disabled:opacity-60 text-slate-950 text-xs font-extrabold cursor-pointer"
+              >
+                {savingTime ? 'جاري الحفظ...' : 'حفظ التوقيت'}
+              </button>
             </div>
           </form>
         </div>

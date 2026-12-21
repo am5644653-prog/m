@@ -87,17 +87,19 @@ export function computeDurationHours(
   entryTime: string,
   nowParts: { dateKey: string; timeStr: string },
   exitTime?: string,
+  endDateKey?: string,
 ): number {
-  const startMin = timeToMinutes(entryTime);
-  const endMin = timeToMinutes(exitTime && exitTime.length === 5 ? exitTime : nowParts.timeStr);
+  const hasExplicitExit = Boolean(exitTime && exitTime.length === 5);
+  const resolvedEndTime = hasExplicitExit ? (exitTime as string) : nowParts.timeStr;
+  const resolvedEndDate = hasExplicitExit ? (endDateKey && endDateKey.length === 10 ? endDateKey : dateKey) : nowParts.dateKey;
 
-  if (dateKey === nowParts.dateKey || (exitTime && exitTime.length === 5)) {
-    const diff = endMin - startMin;
+  if (dateKey === resolvedEndDate) {
+    const diff = timeToMinutes(resolvedEndTime) - timeToMinutes(entryTime);
     return diff > 0 ? diff / 60 : 0;
   }
 
   const startDate = new Date(`${dateKey}T${entryTime}:00`);
-  const endDate = new Date(`${nowParts.dateKey}T${nowParts.timeStr}:00`);
+  const endDate = new Date(`${resolvedEndDate}T${resolvedEndTime}:00`);
   const diffMs = endDate.getTime() - startDate.getTime();
   return diffMs > 0 ? diffMs / (1000 * 60 * 60) : 0;
 }

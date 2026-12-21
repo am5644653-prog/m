@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, Pencil, Plus, Save, Settings, ShieldCheck, Trash2, UserPlus, Users, X } from 'lucide-react';
 import type { CampusSettings, MemberDoc, MemberRole, TeamProfile } from '../types';
 import { VALIDATION } from '../types';
+import { COMPANY_SECURITY_LIST, POLICE_SERVICE_LIST } from '../lib/defaultSecurity';
 
 interface AdminTabProps {
   settings: CampusSettings;
@@ -340,6 +341,61 @@ export function AdminTab({
           <div>
             <h2 className="text-base font-extrabold text-white">دليل فريق الورديات ونقاط الحراسة</h2>
             <p className="text-xs text-slate-400">تُستخدم هذه الأسماء في قائمة تبديل الضابط المناوب على أجهزة البوابات</p>
+          </div>
+        </div>
+
+        {/* Built-in Reference Lists: Company Security & Police Service */}
+        <div className="p-4 border-b border-slate-800/80 bg-slate-950/25 grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div className="rounded-xl border border-amber-500/25 bg-slate-950/60 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-extrabold text-amber-300">
+                أمن الشركة ({COMPANY_SECURITY_LIST.length} أفراد)
+              </h3>
+              <span className="text-[10px] text-slate-400">اضغط للاختيار السريع</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {COMPANY_SECURITY_LIST.map((p) => (
+                <button
+                  key={p.username}
+                  type="button"
+                  onClick={() => {
+                    setPName(p.fullName);
+                    setPUsername(p.username);
+                    setPRoleLabel(p.roleLabel);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-amber-500/20 border border-slate-700 hover:border-amber-400/50 text-[11px] font-bold text-slate-100 cursor-pointer transition"
+                >
+                  <span className="text-[10px] font-mono text-amber-300">{p.num}</span>
+                  <span>{p.fullName}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-indigo-500/25 bg-slate-950/60 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-extrabold text-indigo-300">
+                خدمة الشرطة ({POLICE_SERVICE_LIST.length} أفراد)
+              </h3>
+              <span className="text-[10px] text-slate-400">اضغط للاختيار السريع</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {POLICE_SERVICE_LIST.map((p) => (
+                <button
+                  key={p.username}
+                  type="button"
+                  onClick={() => {
+                    setPName(p.fullName);
+                    setPUsername(p.username);
+                    setPRoleLabel(p.roleLabel);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-indigo-500/20 border border-slate-700 hover:border-indigo-400/50 text-[11px] font-bold text-slate-100 cursor-pointer transition"
+                >
+                  <span className="text-[10px] font-mono text-indigo-300">{p.num}</span>
+                  <span>{p.fullName}</span>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
