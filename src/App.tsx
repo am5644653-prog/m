@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -82,6 +89,26 @@ interface ConfirmState {
   title: string;
   message: string;
   onConfirm: () => Promise<void> | void;
+}
+
+function getAuthErrorMessage(code: string): string {
+  switch (code) {
+    case 'auth/unauthorized-domain':
+      return 'النطاق غير معتمد في إعدادات Firebase. أضف am5644653-prog.github.io إلى النطاقات المصرح بها.';
+    case 'auth/popup-blocked':
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'المتصفح منع نافذة الدخول. اسمح بالنوافذ المنبثقة أو استخدم الانتقال المباشر إلى Google.';
+    case 'auth/invalid-api-key':
+      return 'مفتاح Firebase غير صحيح أو غير متاح لهذا النطاق.';
+    case 'auth/network-request-failed':
+      return 'تعذر الاتصال بخدمات Google. تحقق من الإنترنت أو DNS وحاول مرة أخرى.';
+    case 'auth/operation-not-allowed':
+      return 'تسجيل الدخول عبر Google غير مفعل في إعدادات Firebase Authentication.';
+    default:
+      return code
+        ? `تعذر إتمام تسجيل الدخول (${code}).`
+        : 'تعذر إتمام تسجيل الدخول بحساب Google.';
+  }
 }
 
 export default function App() {
@@ -442,6 +469,15 @@ export default function App() {
   }, [teamProfiles, selectedProfileId, memberProfile, user, isAdmin, settings]);
 
   // Auth Actions
+  useEffect(() => {
+    getRedirectResult(auth).catch((err) => {
+      const code = err && typeof err === 'object' && 'code' in err ? String(err.code) : '';
+      if (code) {
+        setAuthError(getAuthErrorMessage(code));
+      }
+    });
+  }, []);
+
   const handleGoogleSignIn = async () => {
     setAuthError(null);
     setSigningIn(true);
@@ -449,9 +485,13 @@ export default function App() {
       await signInWithPopup(auth, googleProvider);
       pushToast('success', 'تم تسجيل الدخول بنجاح');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'تعذر تسجيل الدخول بحساب Google';
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError('تعذر إتمام تسجيل الدخول. تأكد من السماح بالنوافذ المنبثقة والمحاولة مرة أخرى.');
+      const code = err && typeof err === 'object' && 'code' in err ? String(err.code) : '';
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+      if (code !== 'auth/popup-closed-by-user') {
+        setAuthError(getAuthErrorMessage(code));
       }
     } finally {
       setSigningIn(false);
