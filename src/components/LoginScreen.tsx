@@ -8,6 +8,7 @@ import {
   HardHat,
   LogIn,
   LogOut,
+  MonitorDown,
   Radio,
   ShieldAlert,
   ShieldCheck,
@@ -17,6 +18,7 @@ import {
 import type { StationId } from '../types';
 import { LanguageToggle, useLang } from '../lib/i18n';
 import { SchutzLogo } from './SchutzLogo';
+import { AppDownloadPanel } from './AppDownloadPanel';
 
 interface GateOption {
   id: StationId;
@@ -105,6 +107,7 @@ export function LoginScreen({
   const [name, setName] = useState(defaultName);
   const [selectedStation, setSelectedStation] = useState<StationId>(defaultStation);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [showInstallGuide, setShowInstallGuide] = useState(false);
 
   useEffect(() => {
     if (defaultName && !name) {
@@ -426,7 +429,36 @@ export function LoginScreen({
             )}
           </form>
         )}
+
+        <div className="pt-4 mt-4 border-t border-slate-800/80 flex justify-center">
+          <button
+            type="button"
+            onClick={() => setShowInstallGuide(true)}
+            className="px-3.5 py-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700/80 text-teal-300 text-xs font-bold inline-flex items-center gap-2 transition cursor-pointer"
+          >
+            <MonitorDown className="w-4 h-4" />
+            <span>
+              {tr(
+                'تثبيت التطبيق على التابلت / الكمبيوتر (APK / EXE)',
+                'Install App on Tablet / PC (APK / EXE)',
+              )}
+            </span>
+          </button>
+        </div>
       </div>
+
+      {showInstallGuide && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm overflow-y-auto p-3 sm:p-6"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowInstallGuide(false);
+          }}
+        >
+          <div className="max-w-4xl mx-auto my-2">
+            <AppDownloadPanel asModal onClose={() => setShowInstallGuide(false)} />
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -36,6 +36,7 @@ import {
   KeyRound,
   LayoutDashboard,
   LogOut,
+  MonitorDown,
   Printer,
   Radio,
   Settings,
@@ -154,6 +155,8 @@ import {
 } from './lib/i18n';
 import { buildActivityLogEntries } from './lib/activityLog';
 import { ActivityLogTab } from './components/ActivityLogTab';
+import { AppDownloadPanel } from './components/AppDownloadPanel';
+import { usePWAInstall } from './lib/usePWAInstall';
 
 interface ConfirmState {
   open: boolean;
@@ -266,6 +269,8 @@ export default function App() {
   });
   const [waOpen, setWaOpen] = useState(false);
   const [sheetsModalOpen, setSheetsModalOpen] = useState(false);
+  const [installModalOpen, setInstallModalOpen] = useState(false);
+  const { isInstallable: pwaInstallable, isInstalled: pwaInstalled } = usePWAInstall();
   const [sheetsSyncing, setSheetsSyncing] = useState(false);
   const [sheetUrl, setSheetUrl] = useState<string | null>(() => getSavedSpreadsheetUrl());
   const [vehiclePrefill, setVehiclePrefill] = useState<{
@@ -3810,6 +3815,7 @@ export default function App() {
         { id: 'forms_print', key: 'ctl_frm', label: tr('المحاضر والطباعة', 'Reports & Print'), icon: Printer },
         { id: 'activity_log', key: 'ctl_log', label: tr('سجل التسجيل', 'Activity Log'), icon: History, badge: todayActivityCount },
         { id: 'archive', key: 'ctl_arc', label: tr('الأرشيف', 'Archive'), icon: Archive },
+        { id: 'app_download', key: 'ctl_app', label: tr('تحميل التطبيق', 'Get App'), icon: MonitorDown },
         ...(isAdmin
           ? [{ id: 'admin' as AppTab, key: 'ctl_adm', label: tr('الإعدادات', 'Settings'), icon: Settings, amber: true }]
           : []),
@@ -3905,6 +3911,22 @@ export default function App() {
         onNotify={pushToast}
         onClose={() => setSheetsModalOpen(false)}
       />
+      {installModalOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm overflow-y-auto p-3 sm:p-6"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setInstallModalOpen(false);
+          }}
+        >
+          <div className="max-w-4xl mx-auto my-2">
+            <AppDownloadPanel
+              asModal
+              onNotify={pushToast}
+              onClose={() => setInstallModalOpen(false)}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Sticky Header & Navigation */}
       <header className="no-print glass-panel border-b border-slate-700/80 sticky top-0 z-30">
@@ -3976,6 +3998,20 @@ export default function App() {
               </p>
             </div>
             <LanguageToggle />
+            {!pwaInstalled && (
+              <button
+                type="button"
+                onClick={() => setInstallModalOpen(true)}
+                className="p-2.5 rounded-xl bg-teal-500/15 hover:bg-teal-500/25 text-teal-300 border border-teal-500/35 transition flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
+                title={tr('تثبيت التطبيق (APK / EXE / PWA)', 'Install App (APK / EXE / PWA)')}
+              >
+                <MonitorDown className="w-4 h-4" />
+                <span className="hidden lg:inline">{tr('التطبيق', 'Get App')}</span>
+                {pwaInstallable && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-teal-300 animate-pulse" aria-hidden="true" />
+                )}
+              </button>
+            )}
             {!isLockedToSingleGate && (
               <button
                 type="button"
@@ -4334,6 +4370,10 @@ export default function App() {
             handovers={handovers}
             incidents={incidents}
           />
+        )}
+
+        {activeTab === 'app_download' && !isLockedToSingleGate && (
+          <AppDownloadPanel onNotify={pushToast} />
         )}
 
         {activeTab === 'admin' && isAdmin && !isLockedToSingleGate && (

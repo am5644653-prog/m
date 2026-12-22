@@ -49,6 +49,7 @@ export type AppTab =
   | 'forms_print'
   | 'archive'
   | 'activity_log'
+  | 'app_download'
   | 'admin';
 
 export type MemberRole = 'admin' | 'supervisor' | 'guard';
