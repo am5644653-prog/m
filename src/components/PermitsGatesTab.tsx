@@ -91,7 +91,7 @@ interface MergedRegularVisitor {
 
 const ROLE_PRESETS = ['Nanny', 'Bus', 'مرافق', 'مورد', 'صيانة'];
 
-type CategoryFilter = 'all' | PermitCategory | 'inside';
+type CategoryFilter = 'all' | 'worker' | 'visitor' | 'inside';
 
 export function PermitsGatesTab({
   todayKey,
@@ -111,7 +111,9 @@ export function PermitsGatesTab({
   onAddRegularVisitor,
   onDeleteRegularVisitor,
 }: PermitsGatesTabProps) {
-  const [category, setCategory] = useState<PermitCategory>(initialCategory || 'worker');
+  const [category, setCategory] = useState<PermitCategory>(
+    initialCategory === 'visitor' || initialCategory === 'worker' ? initialCategory : 'worker',
+  );
   const [fullName, setFullName] = useState('');
   const [companyOrRelation, setCompanyOrRelation] = useState('');
   const [idNumber, setIdNumber] = useState('');
@@ -292,7 +294,7 @@ export function PermitsGatesTab({
   };
 
   const nonVehiclePermits = useMemo(
-    () => permits.filter((p) => p.category !== 'vehicle'),
+    () => permits.filter((p) => p.category === 'worker' || p.category === 'visitor'),
     [permits],
   );
 
@@ -605,11 +607,11 @@ export function PermitsGatesTab({
           <div>
             <h2 className="text-base font-extrabold text-white">تسجيل زيارة جديدة</h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              إدارة الزيارات ودخول العمال وتصاريح الخروج وتصوير البطاقة (وش وظهر) — حركة السيارات في تبويب «حركة السيارات»
+              إدارة الزيارات ودخول العمال وتصوير البطاقة (وش وظهر) — حركة السيارات في تبويب «حركة السيارات»
             </p>
           </div>
           <div className="flex items-center gap-1 p-1 bg-slate-950/80 rounded-xl border border-slate-800">
-            {((Object.keys(PERMIT_CATEGORY_LABELS) as PermitCategory[]).filter((c) => c !== 'vehicle')).map((cat) => (
+            {((['worker', 'visitor'] as PermitCategory[])).map((cat) => (
               <button
                 key={cat}
                 type="button"
@@ -821,7 +823,6 @@ export function PermitsGatesTab({
                 { id: 'inside', label: `بالداخل (${insideCount})` },
                 { id: 'worker', label: 'عمال ومقاولون' },
                 { id: 'visitor', label: 'زوار' },
-                { id: 'exit_permit', label: 'تصاريح خروج' },
                 { id: 'all', label: 'الكل' },
               ] as Array<{ id: CategoryFilter; label: string }>
             ).map((item) => (

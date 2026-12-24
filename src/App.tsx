@@ -39,10 +39,13 @@ import {
   MonitorDown,
   Printer,
   Radio,
+  Search,
   Settings,
   ShieldCheck,
   UserCheck,
   Users,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import {
   auth,
@@ -156,7 +159,9 @@ import {
 import { buildActivityLogEntries } from './lib/activityLog';
 import { ActivityLogTab } from './components/ActivityLogTab';
 import { AppDownloadPanel } from './components/AppDownloadPanel';
-import { usePWAInstall } from './lib/usePWAInstall';
+import { BottomQuickBar } from './components/BottomQuickBar';
+import { QuickSearchModal } from './components/QuickSearchModal';
+import { useOnlineStatus, usePWAInstall } from './lib/usePWAInstall';
 
 interface ConfirmState {
   open: boolean;
@@ -270,7 +275,19 @@ export default function App() {
   const [waOpen, setWaOpen] = useState(false);
   const [sheetsModalOpen, setSheetsModalOpen] = useState(false);
   const [installModalOpen, setInstallModalOpen] = useState(false);
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
+  const [quickSearchStartScanner, setQuickSearchStartScanner] = useState(false);
+  const [isScrolled, setIsScrolled] = useState(false);
+  useEffect(() => {
+    const onScroll = () => {
+      setIsScrolled(window.scrollY > 36);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
   const { isInstallable: pwaInstallable, isInstalled: pwaInstalled } = usePWAInstall();
+  const isOnline = useOnlineStatus();
   const [sheetsSyncing, setSheetsSyncing] = useState(false);
   const [sheetUrl, setSheetUrl] = useState<string | null>(() => getSavedSpreadsheetUrl());
   const [vehiclePrefill, setVehiclePrefill] = useState<{
@@ -3065,7 +3082,7 @@ export default function App() {
   const handleDeleteHandover = (handover: GateHandover) => {
     setConfirmState({
       open: true,
-      title: 'حذف سجل تسليم وتسلم',
+      title: 'حذف سجل تسليم واستلام',
       message: `هل تريد حذف سجل أحوال البوابة «${handover.gate}» بتاريخ ${handover.dateKey}؟`,
       onConfirm: async () => {
         setConfirmState((s) => ({ ...s, open: false }));
@@ -3164,6 +3181,33 @@ export default function App() {
       pushToast('success', 'تم إغلاق البلاغ');
     } catch (err) {
       pushToast('error', 'تعذر إغلاق البلاغ');
+      handleFirestoreError(err, OperationType.UPDATE, `incidents/${incident.id}`);
+    }
+  };
+
+  const handleAttachIncidentPhotos = async (incident: IncidentReport, files: File[]) => {
+    if (!files || files.length === 0) return;
+    try {
+      const uploaded = await uploadIncidentPhotosToDrive(files, incident.title || 'بلاغ');
+      if (uploaded.length === 0) {
+        pushToast('warning', tr('لم يتم رفع أي صور — تأكد من الربط مع Google Drive', 'No photos uploaded — check Google Drive connection'));
+        return;
+      }
+      const nextUrls = [...(incident.photoUrls || []), ...uploaded].slice(0, 12);
+      await updateDoc(doc(db, 'incidents', incident.id), {
+        photoUrls: nextUrls,
+        updatedAt: serverTimestamp(),
+      });
+      void upsertSheetRowIfConnected(
+        'incidents',
+        formatIncidentRow({ ...incident, photoUrls: nextUrls }),
+      );
+      pushToast(
+        'success',
+        tr(`تم إرفاق ${uploaded.length} صورة بالبلاغ`, `Attached ${uploaded.length} photo(s) to incident`),
+      );
+    } catch (err) {
+      pushToast('error', tr('تعذر إرفاق الصور بالبلاغ', 'Failed to attach photos'));
       handleFirestoreError(err, OperationType.UPDATE, `incidents/${incident.id}`);
     }
   };
@@ -3882,6 +3926,17 @@ export default function App() {
         ? 'handover_only'
         : 'all';
 
+  const openQuickSearch = (startScanner = false) => {
+    setQuickSearchStartScanner(startScanner);
+    setQuickSearchOpen(true);
+  };
+
+  const syncTone = !isOnline || connectionState === 'offline'
+    ? 'offline'
+    : connectionState === 'checking'
+      ? 'syncing'
+      : 'connected';
+
   return (
     <div className="min-h-screen flex flex-col">
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
@@ -3897,7 +3952,7 @@ export default function App() {
         title={tr('ملخص الوردية للواتساب', 'Shift WhatsApp Summary')}
         message={whatsAppSummary}
         phone={settings.whatsappNumber}
-        onCopy={() => handleCopyText(whatsAppSummary)}
+        onCopy={(text) => handleCopyText(text ?? whatsAppSummary)}
         onClose={() => setWaOpen(false)}
       />
       <GoogleSheetsModal
@@ -3928,81 +3983,142 @@ export default function App() {
         </div>
       )}
 
-      {/* Sticky Header & Navigation */}
-      <header className="no-print glass-panel border-b border-slate-700/80 sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      {/* Auto-Shrinking Compact Sticky Header & Navigation */}
+      <header
+        className={`no-print glass-panel border-b border-slate-700/80 sticky top-0 z-30 transition-all duration-200 ${
+          isScrolled ? 'shadow-lg shadow-slate-950/60 backdrop-blur-xl' : ''
+        }`}
+      >
+        <div
+          className={`max-w-7xl mx-auto px-3 sm:px-4 flex flex-wrap items-center justify-between gap-2 transition-all duration-200 ${
+            isScrolled ? 'py-1.5' : 'py-2'
+          }`}
+        >
           {/* Brand */}
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-white border border-sky-400/40 flex items-center justify-center p-1 overflow-hidden shrink-0 shadow-sm">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className={`rounded-xl bg-white border border-sky-400/40 flex items-center justify-center p-1 overflow-hidden shrink-0 shadow-sm transition-all ${
+                isScrolled ? 'w-8 h-8' : 'w-10 h-10'
+              }`}
+            >
               <SchutzLogo />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h1 className="text-base sm:text-lg font-black text-white tracking-wide whitespace-nowrap">
+                <h1
+                  className={`font-black text-white tracking-wide whitespace-nowrap transition-all ${
+                    isScrolled ? 'text-sm sm:text-base' : 'text-sm sm:text-lg'
+                  }`}
+                >
                   SCHUTZ SECURITY M D T
                 </h1>
               </div>
-              <p className="text-[11px] text-slate-400 hidden sm:block">
-                {settings.schoolNameEn} — {tr('غرفة العمليات والأمن', 'Operations & Security Control')}
-              </p>
+              {!isScrolled && (
+                <p className="text-[11px] text-slate-400 hidden sm:block truncate">
+                  {settings.schoolNameEn} — {tr('غرفة العمليات والأمن', 'Operations & Security Control')}
+                </p>
+              )}
             </div>
           </div>
 
-          {/* Live Cairo Clock */}
-          <div className="flex items-center gap-3 bg-slate-950/85 px-4 py-1.5 rounded-2xl border border-slate-700/70">
-            <div className={isEn ? 'text-left' : 'text-left'}>
-              <div className="font-mono tabular-nums text-base sm:text-lg font-bold text-teal-400 leading-none">
-                {cairoNow.clockStr}
-              </div>
-              <div className="text-[10px] text-slate-400 mt-1 whitespace-nowrap">
-                {isEn
-                  ? new Date().toLocaleDateString('en-US', {
-                      weekday: 'short',
-                      year: 'numeric',
-                      month: 'short',
-                      day: 'numeric',
-                      timeZone: 'Africa/Cairo',
-                    })
-                  : cairoNow.displayDateAr}
-              </div>
+          {/* Live Cairo Clock + Real-time Sync Status */}
+          <div className="flex items-center gap-2">
+            <div
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[10px] font-bold whitespace-nowrap ${
+                syncTone === 'offline'
+                  ? 'bg-red-500/15 border-red-500/35 text-red-300'
+                  : syncTone === 'syncing'
+                    ? 'bg-amber-500/15 border-amber-500/35 text-amber-200'
+                    : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+              }`}
+              title={
+                syncTone === 'offline'
+                  ? tr('وضع غير متصل — تحقق من الإنترنت قبل إعادة التسجيل', 'Offline — check connection before re-submitting')
+                  : syncTone === 'syncing'
+                    ? tr('جاري المزامنة اللحظية مع السحابة...', 'Syncing with cloud...')
+                    : tr('متصل لحظياً بين كل البوابات وغرفة التحكم', 'Live cloud sync active across all gates')
+              }
+            >
+              {syncTone === 'offline' ? (
+                <WifiOff className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Wifi className={`w-3.5 h-3.5 shrink-0 ${syncTone === 'syncing' ? 'animate-pulse' : ''}`} />
+              )}
+              <span className="hidden md:inline">
+                {syncTone === 'offline'
+                  ? tr('غير متصل', 'Offline')
+                  : syncTone === 'syncing'
+                    ? tr('جاري المزامنة', 'Syncing')
+                    : tr('متصل لحظياً', 'Live Sync')}
+              </span>
             </div>
-            <Clock className="w-5 h-5 text-slate-400 hidden sm:block" />
-          </div>
 
-          {/* Operator Switcher, Language Toggle & Switch Gate */}
-          <div className="flex items-center gap-2 sm:gap-2.5">
-            <div className={`${isEn ? 'text-left' : 'text-right'} hidden sm:block`}>
-              <div className={`flex items-center ${isEn ? 'justify-start' : 'justify-end'} gap-1.5`}>
-                {!isLockedToSingleGate && teamProfiles.length > 0 ? (
-                  <select
-                    aria-label={tr('تبديل الضابط المناوب', 'Switch active operator')}
-                    value={selectedProfileId}
-                    onChange={(e) => setSelectedProfileId(e.target.value)}
-                    className="bg-slate-950/90 border border-slate-700 focus:border-teal-400 rounded-lg px-2 py-1 text-xs font-bold text-white outline-none max-w-[160px]"
-                  >
-                    <option value="">{gateSession.name}</option>
-                    {teamProfiles.map((tp) => (
-                      <option key={tp.id} value={tp.id}>
-                        {tp.fullName} — {translateGateName(tp.gate, isEn)}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="text-xs sm:text-sm font-bold text-white">
-                    {activeOperator.name}
-                  </span>
+            <div className="flex items-center gap-2 bg-slate-950/85 px-3 py-1 rounded-xl border border-slate-700/70">
+              <div className="text-left">
+                <div className={`font-mono tabular-nums font-bold text-teal-400 leading-none ${isScrolled ? 'text-sm' : 'text-sm sm:text-base'}`}>
+                  {cairoNow.clockStr}
+                </div>
+                {!isScrolled && (
+                  <div className="text-[10px] text-slate-400 mt-0.5 whitespace-nowrap hidden sm:block">
+                    {isEn
+                      ? new Date().toLocaleDateString('en-US', {
+                          weekday: 'short',
+                          year: 'numeric',
+                          month: 'short',
+                          day: 'numeric',
+                          timeZone: 'Africa/Cairo',
+                        })
+                      : cairoNow.displayDateAr}
+                  </div>
                 )}
               </div>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                {translateRoleLabel(activeOperator.roleLabel, isEn)} · {translateGateName(activeOperator.gate, isEn)}
-              </p>
+              <Clock className="w-4 h-4 text-slate-400 hidden sm:block" />
             </div>
+          </div>
+
+          {/* Search/QR, Operator Switcher, Language Toggle, App Install & Switch Gate */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {!isScrolled && (
+              <div className={`${isEn ? 'text-left' : 'text-right'} hidden xl:block`}>
+                <div className={`flex items-center ${isEn ? 'justify-start' : 'justify-end'} gap-1.5`}>
+                  {!isLockedToSingleGate && teamProfiles.length > 0 ? (
+                    <select
+                      aria-label={tr('تبديل الضابط المناوب', 'Switch active operator')}
+                      value={selectedProfileId}
+                      onChange={(e) => setSelectedProfileId(e.target.value)}
+                      className="bg-slate-950/90 border border-slate-700 focus:border-teal-400 rounded-lg px-2 py-1 text-xs font-bold text-white outline-none max-w-[160px]"
+                    >
+                      <option value="">{gateSession.name}</option>
+                      {teamProfiles.map((tp) => (
+                        <option key={tp.id} value={tp.id}>
+                          {tp.fullName} — {translateGateName(tp.gate, isEn)}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="text-xs font-bold text-white">{activeOperator.name}</span>
+                  )}
+                </div>
+                <p className="text-[10px] text-slate-400 mt-0.5">
+                  {translateRoleLabel(activeOperator.roleLabel, isEn)} · {translateGateName(activeOperator.gate, isEn)}
+                </p>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => openQuickSearch(false)}
+              className="p-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35 transition flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
+              title={tr('بحث سريع ومسح QR', 'Quick Search & QR Scan')}
+            >
+              <Search className="w-4 h-4" />
+              <span className="hidden lg:inline">{tr('بحث', 'Search')}</span>
+            </button>
             <LanguageToggle />
             {!pwaInstalled && (
               <button
                 type="button"
                 onClick={() => setInstallModalOpen(true)}
-                className="p-2.5 rounded-xl bg-teal-500/15 hover:bg-teal-500/25 text-teal-300 border border-teal-500/35 transition flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
+                className="p-2 rounded-xl bg-teal-500/15 hover:bg-teal-500/25 text-teal-300 border border-teal-500/35 transition flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
                 title={tr('تثبيت التطبيق (APK / EXE / PWA)', 'Install App (APK / EXE / PWA)')}
               >
                 <MonitorDown className="w-4 h-4" />
@@ -4016,11 +4132,11 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSheetsModalOpen(true)}
-                className="p-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 transition flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
+                className="p-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 transition flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
                 title={tr('الربط والمزامنة مع Google Sheets', 'Google Sheets Sync')}
               >
                 <FileSpreadsheet className="w-4 h-4" />
-                <span className="hidden lg:inline">Google Sheets</span>
+                <span className="hidden xl:inline">Google Sheets</span>
                 {Boolean(getCachedDriveToken()) && (
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
                 )}
@@ -4029,7 +4145,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleSwitchGate}
-              className="p-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 transition flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
+              className="p-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 transition flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
               title={tr('تغيير الاسم أو البوابة', 'Switch Name or Gate')}
             >
               <LogOut className="w-4 h-4" />
@@ -4038,11 +4154,11 @@ export default function App() {
           </div>
         </div>
 
-        {/* Gate Station Switcher (Control Room only) or Locked Assigned Gate Header */}
-        <div className="max-w-7xl mx-auto px-4 pb-2 space-y-2">
+        {/* Gate Station Switcher (Control Room only) & Unclipped Tool Tabs */}
+        <div className="max-w-7xl mx-auto pb-1.5 space-y-1.5">
           {!isLockedToSingleGate && (
-            <div className="overflow-x-auto">
-              <nav className="flex items-center gap-1.5 min-w-max">
+            <div className="overflow-x-auto px-3 sm:px-4">
+              <nav className="flex items-center gap-1.5 min-w-max pe-4">
                 {stations.map((station) => {
                   const Icon = station.icon;
                   const isStationActive = currentStation.id === station.id;
@@ -4051,13 +4167,13 @@ export default function App() {
                       key={station.id}
                       type="button"
                       onClick={() => handleSelectStation(station)}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center gap-2 transition whitespace-nowrap shrink-0 cursor-pointer border ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 transition whitespace-nowrap shrink-0 cursor-pointer border ${
                         isStationActive
                           ? `${station.accentActive} border-transparent shadow-sm`
                           : 'bg-slate-900/60 text-slate-200 border-slate-700/70 hover:bg-slate-800'
                       }`}
                     >
-                      <Icon className="w-4 h-4" />
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
                       <span>{station.label}</span>
                     </button>
                   );
@@ -4066,19 +4182,19 @@ export default function App() {
             </div>
           )}
 
-          {/* Tools inside the active gate station */}
-          <div className={`overflow-x-auto ${isLockedToSingleGate ? 'pt-0.5' : 'pt-1.5 border-t border-slate-800/80'}`}>
-            <div className="flex items-center gap-1.5 min-w-max">
+          {/* Tools inside the active gate station — extra trailing padding prevents edge clipping */}
+          <div className={`overflow-x-auto px-3 sm:px-4 ${isLockedToSingleGate ? 'pt-0.5' : 'pt-1 border-t border-slate-800/80'}`}>
+            <div className="flex items-center gap-1.5 min-w-max pe-6">
               <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-black ml-1 whitespace-nowrap ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-black whitespace-nowrap shrink-0 ${
                   isLockedToSingleGate
                     ? `${currentStation.accentActive} shadow-sm`
-                    : 'text-teal-300/80'
+                    : 'text-teal-300/85'
                 }`}
               >
                 {(() => {
                   const StationIcon = currentStation.icon;
-                  return <StationIcon className="w-3.5 h-3.5" />;
+                  return <StationIcon className="w-3.5 h-3.5 shrink-0" />;
                 })()}
                 <span>{currentStation.label}</span>
                 {isLockedToSingleGate && <span className="sm:hidden opacity-80">· {gateSession.name}</span>}
@@ -4101,11 +4217,11 @@ export default function App() {
                           : 'text-slate-300 hover:bg-slate-800/90 bg-slate-900/50 border border-slate-800'
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5" />
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
                     <span>{item.label}</span>
                     {typeof item.badge === 'number' && (
                       <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums ${
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums shrink-0 ${
                           isActive ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-slate-300'
                         }`}
                       >
@@ -4121,7 +4237,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="max-w-7xl w-full mx-auto px-4 py-5 flex-1">
+      <main className="max-w-7xl w-full mx-auto px-3 sm:px-4 py-4 pb-24 lg:pb-6 flex-1">
         {activeTab === 'dashboard' && (
           <DashboardTab
             todayKey={cairoNow.dateKey}
@@ -4143,6 +4259,9 @@ export default function App() {
             onCreateIncident={handleCreateIncident}
             onResolveIncident={handleResolveIncident}
             onOpenWhatsAppSummary={() => setWaOpen(true)}
+            onOpenQuickSearch={openQuickSearch}
+            onQuickExitPermit={(permit) => handlePermitExit(permit)}
+            onAttachIncidentPhotos={handleAttachIncidentPhotos}
           />
         )}
 
@@ -4391,6 +4510,33 @@ export default function App() {
           />
         )}
       </main>
+
+      <QuickSearchModal
+        open={quickSearchOpen}
+        initialStartScanner={quickSearchStartScanner}
+        currentGateName={activeOperator.gate}
+        lockToCurrentGate={isLockedToSingleGate}
+        attendance={attendance}
+        permits={permits}
+        keys={keys}
+        incidents={incidents}
+        onClose={() => setQuickSearchOpen(false)}
+        onNavigate={(tab) => navigateToTab(tab, currentStation.id)}
+        onQuickExitPermit={(permit) => handlePermitExit(permit)}
+        onQuickReturnKey={(key) =>
+          handleReturnKey(key, activeOperator.gate, tr('رد سريع من البحث', 'Quick return via search'))
+        }
+      />
+
+      <BottomQuickBar
+        activeTab={activeTab}
+        stationId={effectiveStationId}
+        onNavigate={(tab) => navigateToTab(tab, currentStation.id)}
+        onOpenSearch={() => openQuickSearch(false)}
+        openIncidentsCount={openIncidentsCount}
+        outKeysCount={outKeysCount}
+        insideVisitsCount={effectiveStationId === 'workers_gate' ? workersInsideCount : visitorsInsideCount}
+      />
     </div>
   );
 }

@@ -9,14 +9,19 @@ import {
   ClipboardCheck,
   ClockAlert,
   Database,
+  Eye,
   GraduationCap,
   HardHat,
   History,
   Home,
   KeyRound,
+  LogOut,
   MessageCircle,
+  Paperclip,
   Plus,
   Printer,
+  QrCode,
+  Search,
   Settings,
   Shield,
   ShieldAlert,
@@ -24,6 +29,7 @@ import {
   User as UserIcon,
   UserCheck,
   Users,
+  X,
 } from 'lucide-react';
 import type {
   ActiveOperator,
@@ -45,7 +51,7 @@ import {
 } from '../types';
 import { computeDurationHours, formatDurationAr } from '../lib/time';
 import { IncidentPhotoGallery, IncidentPhotoPicker } from './IncidentPhotoPicker';
-import { IncidentWhatsAppButton } from './IncidentWhatsAppButton';
+import { IncidentWhatsAppButton, isIncidentWhatsAppSent } from './IncidentWhatsAppButton';
 import { SCHOOL_FLEET_DRIVERS } from './FleetDirectoryView';
 import { COMPANY_SECURITY_LIST, POLICE_SERVICE_LIST } from '../lib/defaultSecurity';
 import { findTodayAttendanceForPerson, namesMatchTolerant } from '../lib/smartLinks';
@@ -87,6 +93,9 @@ interface DashboardTabProps {
   }) => Promise<void>;
   onResolveIncident: (incident: IncidentReport) => Promise<void>;
   onOpenWhatsAppSummary: () => void;
+  onOpenQuickSearch?: (startScanner?: boolean) => void;
+  onQuickExitPermit?: (permit: GatePermit) => Promise<void>;
+  onAttachIncidentPhotos?: (incident: IncidentReport, files: File[]) => Promise<void>;
 }
 
 export function DashboardTab({
@@ -109,6 +118,9 @@ export function DashboardTab({
   onCreateIncident,
   onResolveIncident,
   onOpenWhatsAppSummary,
+  onOpenQuickSearch,
+  onQuickExitPermit,
+  onAttachIncidentPhotos,
 }: DashboardTabProps) {
   const { isEn, tr } = useLang();
   const [initializing, setInitializing] = useState(false);
@@ -120,6 +132,10 @@ export function DashboardTab({
   const [incAction, setIncAction] = useState('');
   const [incPhotos, setIncPhotos] = useState<File[]>([]);
   const [savingInc, setSavingInc] = useState(false);
+  const [exitingPermitId, setExitingPermitId] = useState<string | null>(null);
+  const [uploadingIncId, setUploadingIncId] = useState<string | null>(null);
+  const [, setWaTick] = useState(0);
+  const [showA4Preview, setShowA4Preview] = useState(false);
 
   const todayAttendance = attendance.filter((a) => a.dateKey === todayKey);
   const staffToday = todayAttendance.filter((a) => !isWorkerRoleType(a.roleType)).length;
@@ -258,6 +274,34 @@ export function DashboardTab({
             className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold transition whitespace-nowrap shrink-0 cursor-pointer"
           >
             {tr('مراجعة التصاريح', 'Review Permits')}
+          </button>
+        </div>
+      )}
+
+      {/* Instant Unified Search & QR Bar */}
+      {onOpenQuickSearch && (
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenQuickSearch(false)}
+            className="flex-1 min-w-0 glass-panel hover:border-teal-400/50 rounded-2xl px-4 py-2.5 border border-slate-700/80 flex items-center gap-2.5 text-slate-400 hover:text-slate-200 transition cursor-pointer"
+          >
+            <Search className="w-4 h-4 text-teal-400 shrink-0" />
+            <span className="text-xs sm:text-sm font-semibold truncate">
+              {tr(
+                'بحث سريع بالاسم، البادج، اللوحة، كود المفتاح أو الغرفة...',
+                'Quick search by name, badge, plate, key code or room...',
+              )}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenQuickSearch(true)}
+            className="px-3.5 py-2.5 rounded-2xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-xs font-black inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition"
+            title={tr('مسح رمز QR أو باركود بالكاميرا', 'Scan QR or barcode with camera')}
+          >
+            <QrCode className="w-4 h-4" />
+            <span className="hidden sm:inline">{tr('مسح QR', 'Scan QR')}</span>
           </button>
         </div>
       )}
@@ -550,19 +594,30 @@ export function DashboardTab({
         </div>
       </section>
 
-      {/* 6 Primary KPI Cards */}
+      {/* 6 Primary KPI Cards — dim zeros, spotlight active & alert items */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
         <button
           type="button"
           onClick={() => onNavigate('attendance')}
-          className={`glass-panel rounded-2xl p-4 ${isEn ? 'text-left' : 'text-right'} hover:border-teal-500/40 transition cursor-pointer`}
+          className={`glass-panel rounded-2xl p-3.5 ${isEn ? 'text-left' : 'text-right'} transition cursor-pointer border ${
+            todayAttendance.length > 0
+              ? 'border-teal-500/45 bg-teal-950/20 hover:border-teal-400'
+              : 'border-slate-800/70 opacity-75 hover:opacity-100 hover:border-slate-600'
+          }`}
         >
-          <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
-            <span>{tr('حضور اليوم', "Today's Attendance")}</span>
-            <Users className="w-4 h-4 text-teal-400" />
+          <div className="flex items-center justify-between text-slate-300 text-xs mb-1 gap-1">
+            <span className="leading-tight font-semibold">{tr('حضور اليوم', "Today's Attendance")}</span>
+            <Users className={`w-4 h-4 shrink-0 ${todayAttendance.length > 0 ? 'text-teal-400' : 'text-slate-500'}`} />
           </div>
-          <div className="text-2xl font-black text-white font-mono tabular-nums">
-            {todayAttendance.length}
+          <div className="flex items-baseline gap-2">
+            <span className={`text-2xl font-black font-mono tabular-nums ${todayAttendance.length > 0 ? 'text-white' : 'text-slate-400'}`}>
+              {todayAttendance.length}
+            </span>
+            {todayAttendance.length > 0 && (
+              <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-300">
+                {tr('نشط', 'Active')}
+              </span>
+            )}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
             {isEn
@@ -574,16 +629,27 @@ export function DashboardTab({
         <button
           type="button"
           onClick={() => onNavigate('attendance')}
-          className={`glass-panel rounded-2xl p-4 ${isEn ? 'text-left' : 'text-right'} hover:border-amber-500/40 transition cursor-pointer`}
+          className={`glass-panel rounded-2xl p-3.5 ${isEn ? 'text-left' : 'text-right'} transition cursor-pointer border ${
+            lateToday.length > 0
+              ? 'border-amber-500/50 bg-amber-950/25 hover:border-amber-400'
+              : 'border-slate-800/70 opacity-75 hover:opacity-100 hover:border-slate-600'
+          }`}
         >
-          <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
-            <span>
+          <div className="flex items-center justify-between text-slate-300 text-xs mb-1 gap-1">
+            <span className="leading-tight font-semibold">
               {tr(`متأخرون (${settings.lateThreshold})`, `Late (${settings.lateThreshold})`)}
             </span>
-            <ClockAlert className="w-4 h-4 text-amber-400" />
+            <ClockAlert className={`w-4 h-4 shrink-0 ${lateToday.length > 0 ? 'text-amber-400' : 'text-slate-500'}`} />
           </div>
-          <div className="text-2xl font-black text-amber-400 font-mono tabular-nums">
-            {lateToday.length}
+          <div className="flex items-baseline gap-2">
+            <span className={`text-2xl font-black font-mono tabular-nums ${lateToday.length > 0 ? 'text-amber-300' : 'text-slate-400'}`}>
+              {lateToday.length}
+            </span>
+            {lateToday.length > 0 && (
+              <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">
+                {tr('تأخير', 'Late')}
+              </span>
+            )}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">
             {tr('بعد موعد الحضور', 'After start time')}
@@ -593,14 +659,31 @@ export function DashboardTab({
         <button
           type="button"
           onClick={() => onNavigate('permits_gates')}
-          className={`glass-panel rounded-2xl p-4 ${isEn ? 'text-left' : 'text-right'} hover:border-sky-500/40 transition cursor-pointer`}
+          className={`glass-panel rounded-2xl p-3.5 ${isEn ? 'text-left' : 'text-right'} transition cursor-pointer border ${
+            workersInside.length > 0
+              ? overtimeWorkers.length > 0
+                ? 'border-red-500/55 bg-red-950/30 hover:border-red-400'
+                : 'border-sky-500/45 bg-sky-950/20 hover:border-sky-400'
+              : 'border-slate-800/70 opacity-75 hover:opacity-100 hover:border-slate-600'
+          }`}
         >
-          <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
-            <span>{tr('عمال بالداخل', 'Workers Inside')}</span>
-            <HardHat className="w-4 h-4 text-sky-400" />
+          <div className="flex items-center justify-between text-slate-300 text-xs mb-1 gap-1">
+            <span className="leading-tight font-semibold">{tr('عمال بالداخل', 'Workers Inside')}</span>
+            <HardHat className={`w-4 h-4 shrink-0 ${workersInside.length > 0 ? 'text-sky-400' : 'text-slate-500'}`} />
           </div>
-          <div className="text-2xl font-black text-sky-400 font-mono tabular-nums">
-            {workersInside.length}
+          <div className="flex items-baseline gap-2">
+            <span className={`text-2xl font-black font-mono tabular-nums ${workersInside.length > 0 ? 'text-sky-300' : 'text-slate-400'}`}>
+              {workersInside.length}
+            </span>
+            {overtimeWorkers.length > 0 ? (
+              <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-red-500/25 text-red-300">
+                {tr('تجاوز', 'Over')}
+              </span>
+            ) : workersInside.length > 0 ? (
+              <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300">
+                {tr('نشط', 'Active')}
+              </span>
+            ) : null}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
             {isEn
@@ -612,14 +695,25 @@ export function DashboardTab({
         <button
           type="button"
           onClick={() => onNavigate('handover')}
-          className={`glass-panel rounded-2xl p-4 ${isEn ? 'text-left' : 'text-right'} hover:border-amber-400/40 transition cursor-pointer`}
+          className={`glass-panel rounded-2xl p-3.5 ${isEn ? 'text-left' : 'text-right'} transition cursor-pointer border ${
+            checkedOutKeys.length > 0
+              ? 'border-amber-400/60 bg-amber-950/25 ring-1 ring-amber-400/25 hover:border-amber-300'
+              : 'border-slate-800/70 opacity-75 hover:opacity-100 hover:border-slate-600'
+          }`}
         >
-          <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
-            <span>{tr('مفاتيح مصروفة', 'Keys Checked Out')}</span>
-            <KeyRound className="w-4 h-4 text-amber-300" />
+          <div className="flex items-center justify-between text-slate-300 text-xs mb-1 gap-1">
+            <span className="leading-tight font-semibold">{tr('مفاتيح مصروفة', 'Keys Checked Out')}</span>
+            <KeyRound className={`w-4 h-4 shrink-0 ${checkedOutKeys.length > 0 ? 'text-amber-300' : 'text-slate-500'}`} />
           </div>
-          <div className="text-2xl font-black text-amber-300 font-mono tabular-nums">
-            {checkedOutKeys.length}
+          <div className="flex items-baseline gap-2">
+            <span className={`text-2xl font-black font-mono tabular-nums ${checkedOutKeys.length > 0 ? 'text-amber-300' : 'text-slate-400'}`}>
+              {checkedOutKeys.length}
+            </span>
+            {checkedOutKeys.length > 0 && (
+              <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-200">
+                {tr('عهدة', 'Out')}
+              </span>
+            )}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
             {isEn ? `of ${keys.length} total` : `من أصل ${keys.length} مفتاح`}
@@ -629,50 +723,89 @@ export function DashboardTab({
         <button
           type="button"
           onClick={() => onNavigate('keys_patrols')}
-          className={`glass-panel rounded-2xl p-4 ${isEn ? 'text-left' : 'text-right'} hover:border-emerald-500/40 transition cursor-pointer`}
+          className={`glass-panel rounded-2xl p-3.5 ${isEn ? 'text-left' : 'text-right'} transition cursor-pointer border ${
+            todayPatrols.length > 0
+              ? 'border-emerald-500/45 bg-emerald-950/20 hover:border-emerald-400'
+              : 'border-slate-800/70 opacity-75 hover:opacity-100 hover:border-slate-600'
+          }`}
         >
-          <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
-            <span>{tr('التفقدات الأمنية', 'Security Patrols')}</span>
-            <ClipboardCheck className="w-4 h-4 text-emerald-400" />
+          <div className="flex items-center justify-between text-slate-300 text-xs mb-1 gap-1">
+            <span className="leading-tight font-semibold">{tr('التفقدات الأمنية', 'Security Patrols')}</span>
+            <ClipboardCheck className={`w-4 h-4 shrink-0 ${todayPatrols.length > 0 ? 'text-emerald-400' : 'text-slate-500'}`} />
           </div>
-          <div className="text-2xl font-black text-emerald-400 font-mono tabular-nums">
-            {todayPatrols.length}
+          <div className="flex items-baseline gap-2">
+            <span className={`text-2xl font-black font-mono tabular-nums ${todayPatrols.length > 0 ? 'text-emerald-300' : 'text-slate-400'}`}>
+              {todayPatrols.length}
+            </span>
+            {todayPatrols.length > 0 && (
+              <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
+                {tr('مسجل', 'Done')}
+              </span>
+            )}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">
             {tr('جولة مسجلة اليوم', 'Rounds logged today')}
           </div>
         </button>
 
-        <div className={`glass-panel rounded-2xl p-4 ${isEn ? 'text-left' : 'text-right'}`}>
-          <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
-            <span>{tr('بلاغات مفتوحة', 'Open Incidents')}</span>
-            <ShieldAlert className={`w-4 h-4 ${openIncidents.length > 0 ? 'text-red-400' : 'text-slate-400'}`} />
+        <button
+          type="button"
+          onClick={() => onNavigate('keys_patrols')}
+          className={`glass-panel rounded-2xl p-3.5 ${isEn ? 'text-left' : 'text-right'} transition cursor-pointer border ${
+            openIncidents.length > 0
+              ? 'border-red-500/70 bg-red-950/35 ring-1 ring-red-500/35 hover:border-red-400'
+              : 'border-slate-800/70 opacity-75 hover:opacity-100 hover:border-slate-600'
+          }`}
+        >
+          <div className="flex items-center justify-between text-slate-300 text-xs mb-1 gap-1">
+            <span className="leading-tight font-semibold">{tr('بلاغات مفتوحة', 'Open Incidents')}</span>
+            <ShieldAlert className={`w-4 h-4 shrink-0 ${openIncidents.length > 0 ? 'text-red-400' : 'text-slate-500'}`} />
           </div>
-          <div
-            className={`text-2xl font-black font-mono tabular-nums ${
-              openIncidents.length > 0 ? 'text-red-400' : 'text-slate-200'
-            }`}
-          >
-            {openIncidents.length}
+          <div className="flex items-baseline gap-2">
+            <span
+              className={`text-2xl font-black font-mono tabular-nums ${
+                openIncidents.length > 0 ? 'text-red-400' : 'text-slate-400'
+              }`}
+            >
+              {openIncidents.length}
+            </span>
+            {openIncidents.length > 0 && (
+              <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-red-500/25 text-red-200 animate-pulse">
+                {tr('تنبيه', 'Alert')}
+              </span>
+            )}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">
-            {tr('تسليم وتسلم الوردية', 'Shift handover tracking')}
+            {tr('تسليم واستلام الوردية', 'Shift handover tracking')}
           </div>
-        </div>
+        </button>
       </div>
 
-      {/* Smart Cross-Tab Live Status Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+      {/* Smart Cross-Tab Live Status Strip — full readable labels + clear meaning */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
         <button
           type="button"
           onClick={() => onNavigate('vehicles')}
-          className={`glass-panel rounded-xl px-3.5 py-2.5 border border-emerald-500/25 hover:border-emerald-400/50 transition flex items-center justify-between gap-2 ${isEn ? 'text-left' : 'text-right'} cursor-pointer`}
+          title={tr(
+            'عدد السائقين المسجلين حضوراً اليوم وغير المرتبطين بمأمورية خارجية حالياً',
+            'Drivers checked in today and currently available (not out on a mission)',
+          )}
+          className={`glass-panel rounded-xl px-3.5 py-2.5 border transition flex items-center justify-between gap-3 ${isEn ? 'text-left' : 'text-right'} cursor-pointer ${
+            readyDriversCount > 0
+              ? 'border-emerald-500/45 bg-emerald-950/15 hover:border-emerald-400'
+              : 'border-slate-700/70 hover:border-emerald-400/50'
+          }`}
         >
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-            <span className="text-xs font-bold text-slate-200 truncate">
-              {tr('سائقون جاهزون للعمل', 'Drivers Ready')}
-            </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className={`w-2 h-2 rounded-full shrink-0 ${readyDriversCount > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'}`} />
+              <span className="text-xs font-bold text-slate-100 leading-snug">
+                {tr('سائقون جاهزون للعمل', 'Drivers Ready')}
+              </span>
+            </div>
+            <div className="text-[10px] text-slate-400 mt-0.5">
+              {tr('حاضر ومتاح حالياً', 'Checked in & available')}
+            </div>
           </div>
           <span className="font-mono font-black text-sm text-emerald-300 tabular-nums shrink-0">
             {readyDriversCount}/{SCHOOL_FLEET_DRIVERS.length}
@@ -682,13 +815,26 @@ export function DashboardTab({
         <button
           type="button"
           onClick={() => onNavigate('vehicles')}
-          className={`glass-panel rounded-xl px-3.5 py-2.5 border border-violet-500/25 hover:border-violet-400/50 transition flex items-center justify-between gap-2 ${isEn ? 'text-left' : 'text-right'} cursor-pointer`}
+          title={tr(
+            'عدد سيارات المدرسة الخارجة في مأمورية ولم تسجل عودتها بعد',
+            'School vehicles currently out on an active mission',
+          )}
+          className={`glass-panel rounded-xl px-3.5 py-2.5 border transition flex items-center justify-between gap-3 ${isEn ? 'text-left' : 'text-right'} cursor-pointer ${
+            activeVehicleMissions.length > 0
+              ? 'border-violet-500/50 bg-violet-950/20 hover:border-violet-400'
+              : 'border-slate-700/70 hover:border-violet-400/50'
+          }`}
         >
-          <div className="flex items-center gap-2 min-w-0">
-            <CarFront className="w-3.5 h-3.5 text-violet-300 shrink-0" />
-            <span className="text-xs font-bold text-slate-200 truncate">
-              {tr('سيارات في مأمورية', 'Vehicles on Mission')}
-            </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <CarFront className="w-3.5 h-3.5 text-violet-300 shrink-0" />
+              <span className="text-xs font-bold text-slate-100 leading-snug">
+                {tr('سيارات في مأمورية', 'Vehicles on Mission')}
+              </span>
+            </div>
+            <div className="text-[10px] text-slate-400 mt-0.5">
+              {tr('مأمورية خارجية نشطة الآن', 'Active outside trips')}
+            </div>
           </div>
           <span className="font-mono font-black text-sm text-violet-300 tabular-nums shrink-0">
             {activeVehicleMissions.length}
@@ -698,13 +844,26 @@ export function DashboardTab({
         <button
           type="button"
           onClick={() => onNavigate('security_service')}
-          className={`glass-panel rounded-xl px-3.5 py-2.5 border border-teal-500/25 hover:border-teal-400/50 transition flex items-center justify-between gap-2 ${isEn ? 'text-left' : 'text-right'} cursor-pointer`}
+          title={tr(
+            'عدد أفراد أمن الشركة الذين سجلوا استلام الوردية وفي الخدمة فعلياً الآن',
+            'Company security personnel currently clocked in on active duty',
+          )}
+          className={`glass-panel rounded-xl px-3.5 py-2.5 border transition flex items-center justify-between gap-3 ${isEn ? 'text-left' : 'text-right'} cursor-pointer ${
+            companyOnDutyCount > 0
+              ? 'border-teal-500/50 bg-teal-950/20 hover:border-teal-400'
+              : 'border-slate-700/70 hover:border-teal-400/50'
+          }`}
         >
-          <div className="flex items-center gap-2 min-w-0">
-            <ShieldCheck className="w-3.5 h-3.5 text-teal-300 shrink-0" />
-            <span className="text-xs font-bold text-slate-200 truncate">
-              {tr('أمن الشركة بالخدمة', 'Company Security On Duty')}
-            </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-teal-300 shrink-0" />
+              <span className="text-xs font-bold text-slate-100 leading-snug">
+                {tr('أمن الشركة بالخدمة', 'Company Security On Duty')}
+              </span>
+            </div>
+            <div className="text-[10px] text-slate-400 mt-0.5">
+              {tr('حاضر فعلياً في الخدمة', 'Clocked in on shift')}
+            </div>
           </div>
           <span className="font-mono font-black text-sm text-teal-300 tabular-nums shrink-0">
             {companyOnDutyCount}/{COMPANY_SECURITY_LIST.length}
@@ -714,13 +873,26 @@ export function DashboardTab({
         <button
           type="button"
           onClick={() => onNavigate('security_service')}
-          className={`glass-panel rounded-xl px-3.5 py-2.5 border border-sky-500/25 hover:border-sky-400/50 transition flex items-center justify-between gap-2 ${isEn ? 'text-left' : 'text-right'} cursor-pointer`}
+          title={tr(
+            'عدد أفراد خدمة الشرطة الذين سجلوا استلام الوردية وفي الخدمة فعلياً الآن',
+            'Police service personnel currently clocked in on active duty',
+          )}
+          className={`glass-panel rounded-xl px-3.5 py-2.5 border transition flex items-center justify-between gap-3 ${isEn ? 'text-left' : 'text-right'} cursor-pointer ${
+            policeOnDutyCount > 0
+              ? 'border-sky-500/50 bg-sky-950/20 hover:border-sky-400'
+              : 'border-slate-700/70 hover:border-sky-400/50'
+          }`}
         >
-          <div className="flex items-center gap-2 min-w-0">
-            <Shield className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-            <span className="text-xs font-bold text-slate-200 truncate">
-              {tr('خدمة الشرطة بالخدمة', 'Police Service On Duty')}
-            </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <Shield className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+              <span className="text-xs font-bold text-slate-100 leading-snug">
+                {tr('خدمة الشرطة بالخدمة', 'Police Service On Duty')}
+              </span>
+            </div>
+            <div className="text-[10px] text-slate-400 mt-0.5">
+              {tr('حاضر فعلياً في الخدمة', 'Clocked in on shift')}
+            </div>
           </div>
           <span className="font-mono font-black text-sm text-sky-300 tabular-nums shrink-0">
             {policeOnDutyCount}/{POLICE_SERVICE_LIST.length}
@@ -771,11 +943,11 @@ export function DashboardTab({
           </button>
           <button
             type="button"
-            onClick={() => onNavigate('forms_print')}
+            onClick={() => setShowA4Preview(true)}
             className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 font-bold text-xs transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
-            <Printer className="w-4 h-4 text-amber-300" />
-            <span>{tr('طباعة A4', 'Print A4')}</span>
+            <Eye className="w-4 h-4 text-amber-300" />
+            <span>{tr('معاينة / طباعة A4', 'Preview / Print A4')}</span>
           </button>
         </div>
       </div>
@@ -825,7 +997,10 @@ export function DashboardTab({
                     <th className="py-3 px-3 font-semibold">{tr('النوع', 'Type')}</th>
                     <th className="py-3 px-3 font-semibold">{tr('البوابة', 'Gate')}</th>
                     <th className="py-3 px-3 font-semibold">{tr('الدخول', 'Entry')}</th>
-                    <th className="py-3 px-4 font-semibold">{tr('المدة', 'Duration')}</th>
+                    <th className="py-3 px-3 font-semibold">{tr('المدة', 'Duration')}</th>
+                    {onQuickExitPermit && (
+                      <th className="py-3 px-3 font-semibold">{tr('إجراء', 'Action')}</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60">
@@ -853,13 +1028,33 @@ export function DashboardTab({
                           {p.entryTime}
                         </td>
                         <td
-                          className={`py-3 px-4 font-mono tabular-nums font-bold whitespace-nowrap ${
+                          className={`py-3 px-3 font-mono tabular-nums font-bold whitespace-nowrap ${
                             isOver ? 'text-red-400' : 'text-teal-300'
                           }`}
                         >
                           {formatDurationAr(hrs)}
                           {isOver ? tr(' (تجاوز)', ' (Over)') : ''}
                         </td>
+                        {onQuickExitPermit && (
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <button
+                              type="button"
+                              disabled={exitingPermitId === p.id}
+                              onClick={async () => {
+                                setExitingPermitId(p.id);
+                                try {
+                                  await onQuickExitPermit(p);
+                                } finally {
+                                  setExitingPermitId(null);
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500 text-amber-200 hover:text-slate-950 border border-amber-500/35 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition disabled:opacity-50"
+                            >
+                              <LogOut className="w-3 h-3" />
+                              <span>{exitingPermitId === p.id ? '...' : tr('خروج سريع', 'Exit')}</span>
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -877,7 +1072,7 @@ export function DashboardTab({
                 {tr('ملاحظات وبلاغات الوردية', 'Shift Incidents & Notes')}
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                {tr('لتسليم وتسلم الورديات بسلاسة', 'For smooth shift handovers')}
+                {tr('لتسليم واستلام الورديات بسلاسة', 'For smooth shift handovers')}
               </p>
             </div>
             <button
@@ -978,69 +1173,128 @@ export function DashboardTab({
                 {tr('لا توجد بلاغات مسجلة. جميع القطاعات مستقرة.', 'No incidents logged. All zones are clear.')}
               </div>
             ) : (
-              incidents.slice(0, 8).map((inc) => (
-                <div
-                  key={inc.id}
-                  className={`p-4 space-y-2 ${
-                    inc.severity === 'critical' && inc.status === 'open'
-                      ? isEn
-                        ? 'bg-red-950/35 border-l-4 border-l-red-500'
-                        : 'bg-red-950/35 border-r-4 border-r-red-500'
-                      : 'hover:bg-slate-800/25'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
-                        <span>{inc.title}</span>
-                        {inc.severity === 'critical' && (
-                          <span className="text-[10px] font-black text-red-300 bg-red-500/20 border border-red-500/40 rounded px-1.5 py-0.5">
-                            {tr('قصوى', 'Critical')}
+              incidents.slice(0, 8).map((inc) => {
+                const waSent = isIncidentWhatsAppSent(inc.id);
+                return (
+                  <div
+                    key={inc.id}
+                    className={`p-4 space-y-2 ${
+                      inc.severity === 'critical' && inc.status === 'open'
+                        ? isEn
+                          ? 'bg-red-950/35 border-l-4 border-l-red-500'
+                          : 'bg-red-950/35 border-r-4 border-r-red-500'
+                        : 'hover:bg-slate-800/25'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <h3 className="text-xs font-bold text-white flex flex-wrap items-center gap-1.5">
+                          <span>{inc.title}</span>
+                          {inc.severity === 'critical' && (
+                            <span className="text-[10px] font-black text-red-300 bg-red-500/20 border border-red-500/40 rounded px-1.5 py-0.5">
+                              {tr('قصوى', 'Critical')}
+                            </span>
+                          )}
+                          <span
+                            className={`text-[10px] font-bold rounded px-1.5 py-0.5 border ${
+                              waSent
+                                ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                                : 'bg-slate-800/80 border-slate-700 text-slate-400'
+                            }`}
+                          >
+                            {waSent
+                              ? tr('تم الإرسال واتساب ✓', 'Sent on WhatsApp ✓')
+                              : tr('لم يُرسل واتساب', 'Not sent yet')}
+                          </span>
+                        </h3>
+                        <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                          <span>{translateGateName(inc.zone, isEn)}</span>
+                          <span>·</span>
+                          <span>{inc.dateKey} {inc.timeStr}</span>
+                          <span>·</span>
+                          <span
+                            className={
+                              inc.severity === 'critical'
+                                ? 'text-red-400 font-bold'
+                                : inc.severity === 'high'
+                                  ? 'text-amber-300 font-semibold'
+                                  : ''
+                            }
+                          >
+                            {isEn ? SEVERITY_LABELS_EN[inc.severity] : SEVERITY_LABELS[inc.severity]}
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-sky-300/90 mt-1 flex items-center gap-1 font-semibold">
+                          <UserIcon className="w-3 h-3 shrink-0" />
+                          <span>
+                            {tr('فتح البلاغ:', 'Opened by:')} {inc.recordedByName || tr('غير مسجل', 'Unknown')}
+                          </span>
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <IncidentWhatsAppButton
+                          incident={inc}
+                          compact
+                          onSentChange={() => setWaTick((t) => t + 1)}
+                        />
+                        {onAttachIncidentPhotos && (
+                          <label
+                            className={`px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                              uploadingIncId === inc.id ? 'opacity-60 pointer-events-none' : ''
+                            }`}
+                            title={tr('رفع صورة أو مرفق للبلاغ', 'Attach photo to incident')}
+                          >
+                            <Paperclip className="w-3 h-3" />
+                            <span>
+                              {uploadingIncId === inc.id
+                                ? tr('جاري الرفع...', 'Uploading...')
+                                : tr('إرفاق صورة', 'Photo')}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              multiple
+                              hidden
+                              onChange={async (e) => {
+                                const list = Array.from(e.target.files || []);
+                                e.target.value = '';
+                                if (list.length === 0) return;
+                                setUploadingIncId(inc.id);
+                                try {
+                                  await onAttachIncidentPhotos(inc, list);
+                                } finally {
+                                  setUploadingIncId(null);
+                                }
+                              }}
+                            />
+                          </label>
+                        )}
+                        {inc.status === 'open' ? (
+                          <button
+                            type="button"
+                            onClick={() => onResolveIncident(inc)}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>{tr('إغلاق', 'Resolve')}</span>
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-emerald-400 font-semibold whitespace-nowrap shrink-0">
+                            {tr('تمت المعالجة', 'Resolved')}
                           </span>
                         )}
-                      </h3>
-                      <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
-                        {translateGateName(inc.zone, isEn)} · {inc.dateKey} {inc.timeStr} ·{' '}
-                        <span
-                          className={
-                            inc.severity === 'critical'
-                              ? 'text-red-400 font-bold'
-                              : inc.severity === 'high'
-                                ? 'text-amber-300 font-semibold'
-                                : ''
-                          }
-                        >
-                          {isEn ? SEVERITY_LABELS_EN[inc.severity] : SEVERITY_LABELS[inc.severity]}
-                        </span>
+                      </div>
+                    </div>
+                    <p className="text-xs text-slate-300 leading-relaxed">{inc.description}</p>
+                    {inc.actionTaken && (
+                      <p className="text-[11px] text-teal-300/90">
+                        {tr('الإجراء:', 'Action:')} {inc.actionTaken}
                       </p>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <IncidentWhatsAppButton incident={inc} compact />
-                      {inc.status === 'open' ? (
-                        <button
-                          type="button"
-                          onClick={() => onResolveIncident(inc)}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>{tr('إغلاق', 'Resolve')}</span>
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-emerald-400 font-semibold whitespace-nowrap shrink-0">
-                          {tr('تمت المعالجة', 'Resolved')}
-                        </span>
-                      )}
-                    </div>
+                    )}
+                    <IncidentPhotoGallery photoUrls={inc.photoUrls} compact />
                   </div>
-                  <p className="text-xs text-slate-300 leading-relaxed">{inc.description}</p>
-                  {inc.actionTaken && (
-                    <p className="text-[11px] text-teal-300/90">
-                      {tr('الإجراء:', 'Action:')} {inc.actionTaken}
-                    </p>
-                  )}
-                  <IncidentPhotoGallery photoUrls={inc.photoUrls} compact />
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
@@ -1141,6 +1395,110 @@ export function DashboardTab({
           </div>
         )}
       </div>
+
+      {/* Quick A4 Shift Report Preview Modal */}
+      {showA4Preview && (
+        <div
+          className="no-print fixed inset-0 z-[75] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setShowA4Preview(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="glass-panel rounded-2xl border border-slate-700 shadow-2xl max-w-2xl w-full p-5 sm:p-6 space-y-4 my-auto"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-base font-black text-white flex items-center gap-2">
+                  <Printer className="w-4 h-4 text-amber-300" />
+                  <span>{tr('معاينة سريعة لتقرير الوردية قبل طباعة A4', 'Quick Shift Report Preview (Before Print)')}</span>
+                </h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  {settings.schoolNameAr} · {todayKey} · {nowTimeStr} · {operator.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowA4Preview(false)}
+                aria-label={tr('إغلاق', 'Close')}
+                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+              <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5">
+                <div className="text-[10px] text-slate-400">{tr('حضور اليوم', 'Attendance')}</div>
+                <div className="text-lg font-black font-mono text-teal-300">{todayAttendance.length}</div>
+              </div>
+              <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5">
+                <div className="text-[10px] text-slate-400">{tr('بالداخل الآن', 'Inside Now')}</div>
+                <div className="text-lg font-black font-mono text-sky-300">{workersInside.length + visitorsInside.length}</div>
+              </div>
+              <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5">
+                <div className="text-[10px] text-slate-400">{tr('مفاتيح مصروفة', 'Keys Out')}</div>
+                <div className="text-lg font-black font-mono text-amber-300">{checkedOutKeys.length}</div>
+              </div>
+              <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-2.5">
+                <div className="text-[10px] text-slate-400">{tr('بلاغات مفتوحة', 'Open Alerts')}</div>
+                <div className="text-lg font-black font-mono text-red-400">{openIncidents.length}</div>
+              </div>
+            </div>
+
+            {openIncidents.length > 0 && (
+              <div className="rounded-xl bg-red-950/25 border border-red-500/35 p-3 space-y-1.5">
+                <div className="text-xs font-black text-red-300">
+                  {tr('بلاغات مفتوحة ستُدرج في التقرير:', 'Open incidents included:')}
+                </div>
+                {openIncidents.slice(0, 4).map((i) => (
+                  <div key={i.id} className="text-[11px] text-slate-200 flex items-center justify-between gap-2">
+                    <span className="truncate">• {i.title} ({translateGateName(i.zone, isEn)})</span>
+                    <span className="text-slate-400 shrink-0">{i.recordedByName}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowA4Preview(false);
+                  onOpenWhatsAppSummary();
+                }}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-200 border border-emerald-500/35 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>{tr('معاينة واتساب', 'WhatsApp Preview')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowA4Preview(false);
+                  onNavigate('forms_print');
+                }}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-4 h-4 text-amber-300" />
+                <span>{tr('فتح نماذج طباعة A4', 'Open A4 Forms')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowA4Preview(false);
+                  window.setTimeout(() => window.print(), 150);
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                <span>{tr('طباعة هذه اللوحة الآن', 'Print Dashboard Now')}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

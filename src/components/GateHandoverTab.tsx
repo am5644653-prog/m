@@ -453,7 +453,7 @@ export function GateHandoverTab({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="glass-panel rounded-2xl p-4 flex items-center justify-between">
           <div>
-            <div className="text-xs text-slate-400">تسليم وتسلم اليوم</div>
+            <div className="text-xs text-slate-400">تسليم واستلام اليوم</div>
             <div className="text-2xl font-black font-mono tabular-nums text-white mt-0.5">
               {stats.todayCount}
             </div>
@@ -535,7 +535,7 @@ export function GateHandoverTab({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-extrabold text-white">
-              تسجيل أحوال البوابة وتسليم وتسلم الوردية
+              تسجيل أحوال البوابة وتسليم واستلام الوردية
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
               يوثق حالة البوابة وطول المدة والملاحظات والعهدة بين المسلِّم والمستلِم
@@ -861,7 +861,7 @@ export function GateHandoverTab({
         {filtered.length === 0 ? (
           <div className="p-10 text-center text-slate-400 text-xs space-y-2">
             <ArrowLeftRight className="w-8 h-8 text-slate-600 mx-auto" />
-            <p>لا توجد سجلات تسليم وتسلم مطابقة حتى الآن.</p>
+            <p>لا توجد سجلات تسليم واستلام مطابقة حتى الآن.</p>
           </div>
         ) : (
           <div className="overflow-x-auto">

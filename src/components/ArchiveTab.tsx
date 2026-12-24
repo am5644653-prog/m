@@ -418,7 +418,7 @@ export function ArchiveTab({
                 {monthData.hnd.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="p-8 text-center text-slate-400">
-                      لا توجد سجلات تسليم وتسلم في هذا الشهر.
+                      لا توجد سجلات تسليم واستلام في هذا الشهر.
                     </td>
                   </tr>
                 ) : (

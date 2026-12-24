@@ -4,14 +4,40 @@ import type { IncidentReport } from '../types';
 import { copyTextToClipboard, formatIncidentWhatsAppMessage } from '../lib/whatsapp';
 import { getDriveThumbnailUrl } from '../lib/googleDrive';
 
+const WA_SENT_STORAGE_KEY = 'schutz_wa_sent_ids';
+
+export function isIncidentWhatsAppSent(incidentId: string): boolean {
+  try {
+    const raw = localStorage.getItem(WA_SENT_STORAGE_KEY);
+    if (!raw) return false;
+    const map = JSON.parse(raw) as Record<string, string>;
+    return Boolean(map[incidentId]);
+  } catch {
+    return false;
+  }
+}
+
+function markIncidentWhatsAppSent(incidentId: string) {
+  try {
+    const raw = localStorage.getItem(WA_SENT_STORAGE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    map[incidentId] = new Date().toISOString();
+    localStorage.setItem(WA_SENT_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 interface IncidentWhatsAppButtonProps {
   incident: IncidentReport;
   compact?: boolean;
+  onSentChange?: (incidentId: string) => void;
 }
 
 export function IncidentWhatsAppButton({
   incident,
   compact = false,
+  onSentChange,
 }: IncidentWhatsAppButtonProps) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -27,6 +53,8 @@ export function IncidentWhatsAppButton({
     const ok = await copyTextToClipboard(message);
     if (ok) {
       setCopied(true);
+      markIncidentWhatsAppSent(incident.id);
+      onSentChange?.(incident.id);
       window.setTimeout(() => setCopied(false), 2200);
     }
   };
@@ -38,6 +66,8 @@ export function IncidentWhatsAppButton({
         title: incident.title,
         text: message,
       });
+      markIncidentWhatsAppSent(incident.id);
+      onSentChange?.(incident.id);
     } catch {
       // User cancelled share sheet
     }
@@ -167,6 +197,10 @@ export function IncidentWhatsAppButton({
                 href={waHref}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => {
+                  markIncidentWhatsAppSent(incident.id);
+                  onSentChange?.(incident.id);
+                }}
                 className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-1.5"
               >
                 <MessageCircle className="w-4 h-4" />
