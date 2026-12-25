@@ -67,9 +67,10 @@ export async function ensureDriveAccessToken(forcePrompt = false): Promise<strin
   }
 
   const currentUser = auth.currentUser;
-  const result = currentUser
-    ? await reauthenticateWithPopup(currentUser, googleProvider)
-    : await signInWithPopup(auth, googleProvider);
+  const result =
+    currentUser && !currentUser.isAnonymous
+      ? await reauthenticateWithPopup(currentUser, googleProvider)
+      : await signInWithPopup(auth, googleProvider);
   const credential = GoogleAuthProvider.credentialFromResult(result);
   if (!credential?.accessToken) {
     throw new DriveAuthError('تعذر الحصول على صلاحية الوصول إلى Google Drive. حاول مرة أخرى.');

@@ -24,11 +24,24 @@ service cloud.firestore {
     }
 
     function isSignedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return request.auth != null
+        && request.auth.token is map
+        && ('email_verified' in request.auth.token)
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAnonymousSession() {
+      return request.auth != null
+        && request.auth.token is map
+        && ('firebase' in request.auth.token)
+        && request.auth.token.firebase is map
+        && ('sign_in_provider' in request.auth.token.firebase)
+        && request.auth.token.firebase.sign_in_provider == 'anonymous';
     }
 
     function isBootstrappedAdmin() {
       return isSignedIn()
+        && ('email' in request.auth.token)
         && request.auth.token.email is string
         && (
           request.auth.token.email == 'am5644653@gmail.com'
@@ -57,7 +70,8 @@ service cloud.firestore {
     }
 
     function isAuthorizedMember() {
-      return isAdmin()
+      return isAnonymousSession()
+        || isAdmin()
         || (isSignedIn()
           && (
             !exists(/databases/$(database)/documents/members/$(request.auth.uid))

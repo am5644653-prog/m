@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInAnonymously,
   signInWithPopup,
   signOut,
   type User,
@@ -350,6 +351,15 @@ export default function App() {
       setAccessChecked(false);
       const email = nextUser.email?.toLowerCase() || '';
       const verified = nextUser.emailVerified;
+
+      if (nextUser.isAnonymous) {
+        clearDriveAccessToken();
+        setIsAdmin(false);
+        setIsAuthorized(true);
+        setMemberProfile(null);
+        setAccessChecked(true);
+        return;
+      }
 
       if (verified && BOOTSTRAPPED_ADMIN_EMAILS.some((e) => e.toLowerCase() === email)) {
         setIsAdmin(true);
@@ -705,6 +715,7 @@ export default function App() {
 
   // Only Supervisor and Control Room (or Admins) may manually enter/edit times
   const isControlRoom =
+    Boolean(user?.emailVerified) &&
     (user?.email?.toLowerCase() || '') === CONTROL_ROOM_EMAIL.toLowerCase();
   const isSupervisor = Boolean(
     memberProfile && memberProfile.active && memberProfile.role === 'supervisor',
@@ -787,8 +798,8 @@ export default function App() {
       };
     }
     return {
-      name: user?.displayName || user?.email?.split('@')[0] || 'مدير الأمن',
-      roleLabel: isAdmin ? 'مدير الأمن' : 'ضابط أمن',
+      name: user?.displayName || user?.email?.split('@')[0] || (isAdmin ? 'مدير الأمن' : 'ضابط بوابة'),
+      roleLabel: isAdmin ? 'مدير الأمن' : 'ضابط بوابة',
       gate: settings.gates[0] || 'البوابة الرئيسية',
       shift: settings.shifts[0] || 'الوردية الصباحية',
     };
@@ -822,31 +833,87 @@ export default function App() {
       return;
     }
 
-    if (user && isAuthorized) {
-      if (stationId === 'control_room' && !canAccessControlRoom) {
-        setAuthError('غرفة التحكم مخصصة لحساب الإدارة فقط. اختر إحدى البوابات الأربع.');
+    // Control Room requires verified Google Admin / Control Room account
+    if (stationId === 'control_room') {
+      if (user && isAuthorized && canAccessControlRoom) {
+        applyGateSession(cleanName, 'control_room');
+        pushToast('success', `مرحباً ${cleanName} — تم فتح ${STATION_GATE_LABELS.control_room}`);
         return;
       }
+
+      setSigningIn(true);
+      try {
+        const result = await signInWithPopup(auth, googleProvider);
+        const credential = GoogleAuthProvider.credentialFromResult(result);
+        if (credential?.accessToken) {
+          setDriveAccessToken(credential.accessToken);
+        }
+        const signedEmail = result.user.email?.toLowerCase() || '';
+        const isBootstrapped =
+          result.user.emailVerified &&
+          BOOTSTRAPPED_ADMIN_EMAILS.some((e) => e.toLowerCase() === signedEmail);
+
+        let hasAdminAccess = isBootstrapped || (result.user.emailVerified && signedEmail === CONTROL_ROOM_EMAIL.toLowerCase());
+        if (!hasAdminAccess && result.user.emailVerified) {
+          try {
+            const [adminSnap, memberSnap] = await Promise.all([
+              getDoc(doc(db, 'admins', result.user.uid)),
+              getDoc(doc(db, 'members', result.user.uid)),
+            ]);
+            const memData = memberSnap.exists() ? (memberSnap.data() as MemberDoc) : null;
+            hasAdminAccess =
+              adminSnap.exists() || Boolean(memData && memData.active && memData.role === 'admin');
+          } catch {
+            hasAdminAccess = false;
+          }
+        }
+
+        if (hasAdminAccess) {
+          applyGateSession(cleanName, 'control_room');
+          pushToast('success', `مرحباً ${cleanName} — تم فتح غرفة التحكم`);
+        } else {
+          setAuthError('هذا الحساب ليس لديه صلاحية غرفة التحكم. اختر إحدى البوابات الأربع أو سجّل بحساب الإدارة.');
+        }
+      } catch (err) {
+        const code = (err as { code?: string })?.code || '';
+        if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+          setAuthError('تعذر تسجيل دخول الإدارة عبر Google. تأكد من السماح بالنوافذ المنبثقة والمحاولة مرة أخرى.');
+        }
+      } finally {
+        setSigningIn(false);
+      }
+      return;
+    }
+
+    // Standard gates: enter directly with Name + Gate (NO Google / email verification required)
+    if (user && isAuthorized) {
       applyGateSession(cleanName, stationId);
       pushToast('success', `مرحباً ${cleanName} — تم فتح ${STATION_GATE_LABELS[stationId]}`);
       return;
     }
 
-    // Store pending Name + Gate so the user lands right inside their gate after Google sign-in
-    applyGateSession(cleanName, stationId);
     setSigningIn(true);
     try {
-      const result = await signInWithPopup(auth, googleProvider);
-      const credential = GoogleAuthProvider.credentialFromResult(result);
-      if (credential?.accessToken) {
-        setDriveAccessToken(credential.accessToken);
-      }
-      pushToast('success', `تم الدخول باسم ${cleanName}`);
+      await signInAnonymously(auth);
+      applyGateSession(cleanName, stationId);
+      pushToast('success', `مرحباً ${cleanName} — تم فتح ${STATION_GATE_LABELS[stationId]}`);
     } catch (err) {
-      // Keep the typed Name + Gate so they can retry without re-typing
-      const msg = err instanceof Error ? err.message : 'تعذر تسجيل الدخول بحساب Google';
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError('تعذر إتمام تسجيل الدخول. تأكد من السماح بالنوافذ المنبثقة والمحاولة مرة أخرى.');
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+        setAuthError(
+          'يلزم تفعيل الدخول المباشر (Anonymous) مرة واحدة من لوحة Firebase: Authentication ← Sign-in method ← Anonymous ← Enable، ثم المحاولة مرة أخرى.',
+        );
+      } else if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setAuthError(
+          `هذا النطاق غير مضاف في Authorized domains داخل Firebase Authentication: ${host}`,
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setAuthError('تعذر الاتصال بالإنترنت. تحقق من الشبكة وحاول مرة أخرى.');
+      } else {
+        setAuthError(
+          `تعذر فتح البوابة حالياً${code ? ` (${code})` : ''}. حاول مرة أخرى بعد لحظات.`,
+        );
       }
     } finally {
       setSigningIn(false);
@@ -3743,7 +3810,7 @@ export default function App() {
           connectionState={connectionState}
           signingIn={signingIn}
           authError={authError}
-          pendingUser={user && !isAuthorized ? user : null}
+          pendingUser={user && !isAuthorized && !user.isAnonymous ? user : null}
           signedInUser={user && isAuthorized ? user : null}
           canAccessControlRoom={canAccessControlRoom}
           defaultName={gateSession?.name || memberProfile?.displayName || ''}

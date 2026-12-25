@@ -5,6 +5,7 @@ import {
   CarFront,
   Check,
   Copy,
+  ExternalLink,
   HardHat,
   LogIn,
   LogOut,
@@ -15,6 +16,7 @@ import {
   User as UserIcon,
   Users,
 } from 'lucide-react';
+import firebaseConfig from '../../firebase-applet-config.json';
 import type { StationId } from '../types';
 import { LanguageToggle, useLang } from '../lib/i18n';
 import { SchutzLogo } from './SchutzLogo';
@@ -116,12 +118,13 @@ export function LoginScreen({
   }, [defaultName, name]);
 
   useEffect(() => {
-    if (!canAccessControlRoom && signedInUser && selectedStation === 'control_room') {
+    if (!canAccessControlRoom && signedInUser && !signedInUser.isAnonymous && selectedStation === 'control_room') {
       setSelectedStation('main_gate');
     }
   }, [canAccessControlRoom, signedInUser, selectedStation]);
 
-  const showControlRoomOption = !signedInUser || canAccessControlRoom;
+  const isGoogleUser = Boolean(signedInUser && !signedInUser.isAnonymous);
+  const showControlRoomOption = !isGoogleUser || canAccessControlRoom;
   const errorToShow = localError || authError;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -136,7 +139,7 @@ export function LoginScreen({
       );
       return;
     }
-    if (signedInUser && selectedStation === 'control_room' && !canAccessControlRoom) {
+    if (isGoogleUser && selectedStation === 'control_room' && !canAccessControlRoom) {
       setLocalError(
         tr(
           'غرفة التحكم مخصصة لحساب الإدارة فقط. اختر إحدى البوابات الأربع.',
@@ -168,8 +171,8 @@ export function LoginScreen({
           </h1>
           <p className="text-slate-400 text-xs mt-1">
             {tr(
-              'اكتب اسمك واختر البوابة للدخول إلى بوابتك فقط',
-              'Enter your name and choose your gate to open it directly',
+              'اكتب اسمك واختر البوابة للدخول مباشرة بدون بريد إلكتروني',
+              'Enter your name and choose your gate — no email required',
             )}
           </p>
 
@@ -384,9 +387,26 @@ export function LoginScreen({
             </div>
 
             {errorToShow && (
-              <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-red-300 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{errorToShow}</span>
+              <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-red-300 text-xs space-y-2">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span className="leading-relaxed">{errorToShow}</span>
+                </div>
+                {(errorToShow.includes('Anonymous') || errorToShow.includes('Authorized domains')) && (
+                  <a
+                    href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/${errorToShow.includes('Authorized domains') ? 'settings' : 'providers'}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-2 px-3 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 font-bold text-xs flex items-center justify-center gap-1.5 transition"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>
+                      {errorToShow.includes('Authorized domains')
+                        ? tr('فتح Authorized domains في Firebase', 'Open Firebase Authorized domains')
+                        : tr('فتح إعدادات Firebase لتفعيل Anonymous', 'Open Firebase Console to enable Anonymous')}
+                    </span>
+                  </a>
+                )}
               </div>
             )}
 
@@ -399,13 +419,13 @@ export function LoginScreen({
               <span>
                 {signingIn
                   ? tr('جاري فتح البوابة...', 'Opening gate...')
-                  : signedInUser
-                    ? tr('دخول إلى البوابة', 'Open Gate')
-                    : tr('دخول البوابة عبر Google', 'Enter Gate with Google')}
+                  : selectedStation === 'control_room' && !canAccessControlRoom
+                    ? tr('دخول الإدارة (Google)', 'Admin Sign-In (Google)')
+                    : tr('دخول إلى البوابة مباشرة', 'Open Gate Directly')}
               </span>
             </button>
 
-            {signedInUser ? (
+            {isGoogleUser && signedInUser ? (
               <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
                 <span className="truncate">
                   {tr('الحساب:', 'Account:')} {signedInUser.email}
@@ -422,8 +442,8 @@ export function LoginScreen({
             ) : (
               <p className="text-[11px] text-slate-400 text-center leading-relaxed pt-1">
                 {tr(
-                  'أول مرة فقط يطلب تأكيد حساب Google لحفظ البيانات بأمان على السحابة، وبعدها يفتح بوابتك مباشرة.',
-                  'Google sign-in is only required once per device for secure cloud sync; afterwards your gate opens directly.',
+                  'دخول البوابات الأربع مباشر بالاسم فقط بدون إيميل أو تحقق من Google. حساب Google مطلوب فقط لغرفة التحكم والإدارة.',
+                  'All four gates open directly with your name only — no email or Google check needed. Google Sign-In is only for Control Room & Admin.',
                 )}
               </p>
             )}
