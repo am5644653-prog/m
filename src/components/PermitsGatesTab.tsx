@@ -116,14 +116,10 @@ export function PermitsGatesTab({
   );
   const [fullName, setFullName] = useState('');
   const [companyOrRelation, setCompanyOrRelation] = useState('');
-  const [idNumber, setIdNumber] = useState('');
   const [phone, setPhone] = useState('');
-  const [vehiclePlate, setVehiclePlate] = useState('');
   const [purpose, setPurpose] = useState('');
   const [hostOrDepartment, setHostOrDepartment] = useState('');
   const [gate, setGate] = useState(operator.gate || settings.gates[0] || 'البوابة الرئيسية');
-  const [expectedHours, setExpectedHours] = useState(settings.workerOvertimeHours);
-  const [badgeNumber, setBadgeNumber] = useState('');
   const [notes, setNotes] = useState('');
   const [manualEntryTime, setManualEntryTime] = useState('');
   const [idCardFrontFile, setIdCardFrontFile] = useState<File | null>(null);
@@ -327,28 +323,25 @@ export function PermitsGatesTab({
         category,
         fullName,
         companyOrRelation,
-        idNumber,
+        idNumber: '',
         phone,
-        vehiclePlate,
+        vehiclePlate: '',
         purpose,
         hostOrDepartment,
         gate,
         entryTime:
           canEditTime && /^\d{2}:\d{2}$/.test(manualEntryTime) ? manualEntryTime : nowTimeStr,
-        expectedHours,
-        badgeNumber,
+        expectedHours: Math.min(24, Math.max(1, Math.round(settings.workerOvertimeHours || 4))),
+        badgeNumber: '',
         notes,
         idCardFrontFile,
         idCardBackFile,
       });
       setFullName('');
       setCompanyOrRelation('');
-      setIdNumber('');
       setPhone('');
-      setVehiclePlate('');
       setPurpose('');
       setHostOrDepartment('');
-      setBadgeNumber('');
       setNotes('');
       setManualEntryTime('');
       setIdCardFrontFile(null);
@@ -667,18 +660,6 @@ export function PermitsGatesTab({
           </div>
 
           <div>
-            <label className="block text-[11px] font-semibold text-slate-400 mb-1">رقم البطاقة / الهوية</label>
-            <input
-              type="text"
-              maxLength={40}
-              value={idNumber}
-              onChange={(e) => setIdNumber(e.target.value)}
-              placeholder="آخر 4 أرقام أو الرقم القومي"
-              className="w-full bg-slate-950/90 border border-slate-700 focus:border-teal-400 rounded-xl px-3 py-2.5 text-xs font-mono text-white outline-none"
-            />
-          </div>
-
-          <div>
             <label className="block text-[11px] font-semibold text-slate-400 mb-1">رقم الهاتف</label>
             <input
               type="tel"
@@ -713,43 +694,6 @@ export function PermitsGatesTab({
               placeholder="إدارة الصيانة / مكتب القبول"
               className="w-full bg-slate-950/90 border border-slate-700 focus:border-teal-400 rounded-xl px-3 py-2.5 text-xs text-white outline-none"
             />
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-400 mb-1">لوحة المركبة (إن وجدت)</label>
-            <input
-              type="text"
-              maxLength={40}
-              value={vehiclePlate}
-              onChange={(e) => setVehiclePlate(e.target.value)}
-              placeholder="س ر ج 1234"
-              className="w-full bg-slate-950/90 border border-slate-700 focus:border-teal-400 rounded-xl px-3 py-2.5 text-xs text-white outline-none"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-400 mb-1">بطاقة الزائر</label>
-              <input
-                type="text"
-                maxLength={30}
-                value={badgeNumber}
-                onChange={(e) => setBadgeNumber(e.target.value)}
-                placeholder="B-12"
-                className="w-full bg-slate-950/90 border border-slate-700 focus:border-teal-400 rounded-xl px-3 py-2.5 text-xs font-mono text-white outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-400 mb-1">ساعات متوقعة</label>
-              <input
-                type="number"
-                min={1}
-                max={24}
-                value={expectedHours}
-                onChange={(e) => setExpectedHours(parseInt(e.target.value, 10) || 4)}
-                className="w-full bg-slate-950/90 border border-slate-700 focus:border-teal-400 rounded-xl px-3 py-2.5 text-xs font-mono text-white outline-none"
-              />
-            </div>
           </div>
         </div>
 
