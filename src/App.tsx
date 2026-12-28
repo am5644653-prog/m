@@ -3883,12 +3883,12 @@ export default function App() {
     {
       id: 'workers_gate',
       label: tr('بوابة العمال', 'Workers Gate'),
-      shortDesc: tr('موظفين · عمال · محاضر · مفاتيح · بلاغات', 'Staff · Workers · Reports · Keys · Incidents'),
+      shortDesc: tr('موظفين · زيارات · محاضر · مفاتيح · بلاغات', 'Staff · Visits · Reports · Keys · Incidents'),
       icon: HardHat,
       accentActive: 'bg-amber-400 text-slate-950',
       items: [
         { id: 'attendance', key: 'wrk_att', label: tr('تسجيل الموظفين', 'Staff Check-in'), icon: UserCheck, badge: todayAttCount },
-        { id: 'permits_gates', key: 'wrk_wrk', label: tr('العمال', 'Workers'), icon: HardHat, badge: workersInsideCount },
+        { id: 'permits_gates', key: 'wrk_wrk', label: tr('زيارات', 'Visits'), icon: HardHat, badge: workersInsideCount },
         { id: 'forms_print', key: 'wrk_frm', label: tr('المحاضر والطباعة', 'Reports & Print'), icon: Printer },
         { id: 'handover', key: 'wrk_key', label: tr('المفاتيح', 'Keys'), icon: KeyRound, badge: outKeysCount },
         { id: 'keys_patrols', key: 'wrk_inc', label: tr('البلاغات والتفقدات', 'Incidents & Patrols'), icon: ClipboardCheck, badge: openIncidentsCount },

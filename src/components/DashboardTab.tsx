@@ -423,7 +423,7 @@ export function DashboardTab({
               <div>
                 <h3 className="text-xs font-black text-white">{tr('بوابة العمال', 'Workers Gate')}</h3>
                 <p className="text-[10px] text-slate-400">
-                  {tr('موظفين · عمال · محاضر · مفاتيح · بلاغات', 'Staff · Workers · Reports · Keys · Incidents')}
+                  {tr('موظفين · زيارات · محاضر · مفاتيح · بلاغات', 'Staff · Visits · Reports · Keys · Incidents')}
                 </p>
               </div>
             </div>
@@ -446,7 +446,7 @@ export function DashboardTab({
               >
                 <span className="flex items-center gap-2">
                   <HardHat className="w-3.5 h-3.5 text-amber-300" />
-                  {tr('العمال', 'Workers')}
+                  {tr('زيارات', 'Visits')}
                 </span>
                 <span className="font-mono text-[11px] text-amber-300">{workersInside.length}</span>
               </button>

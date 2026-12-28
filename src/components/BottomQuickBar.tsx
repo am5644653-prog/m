@@ -64,7 +64,7 @@ export function BottomQuickBar({
     if (stationId === 'workers_gate') {
       return [
         { id: 'att', labelAr: 'حضور', labelEn: 'Staff', icon: UserCheck, tab: 'attendance' },
-        { id: 'wrk', labelAr: 'عمال', labelEn: 'Workers', icon: HardHat, tab: 'permits_gates', badge: insideVisitsCount },
+        { id: 'wrk', labelAr: 'زيارات', labelEn: 'Visits', icon: HardHat, tab: 'permits_gates', badge: insideVisitsCount },
         { id: 'keys', labelAr: 'مفاتيح', labelEn: 'Keys', icon: KeyRound, tab: 'handover', badge: outKeysCount },
         { id: 'inc', labelAr: 'بلاغات', labelEn: 'Alerts', icon: ClipboardCheck, tab: 'keys_patrols', badge: openIncidentsCount },
         { id: 'search', labelAr: 'بحث / QR', labelEn: 'Search', icon: Search, onClick: onOpenSearch, accent: 'text-sky-300' },
