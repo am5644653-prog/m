@@ -392,7 +392,9 @@ export function LoginScreen({
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span className="leading-relaxed">{errorToShow}</span>
                 </div>
-                {(errorToShow.includes('Anonymous') || errorToShow.includes('Authorized domains')) && (
+                {(errorToShow.includes('Anonymous') ||
+                  errorToShow.includes('Sign-in method') ||
+                  errorToShow.includes('Authorized domains')) && (
                   <a
                     href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/${errorToShow.includes('Authorized domains') ? 'settings' : 'providers'}`}
                     target="_blank"
@@ -403,7 +405,7 @@ export function LoginScreen({
                     <span>
                       {errorToShow.includes('Authorized domains')
                         ? tr('فتح Authorized domains في Firebase', 'Open Firebase Authorized domains')
-                        : tr('فتح إعدادات Firebase لتفعيل Anonymous', 'Open Firebase Console to enable Anonymous')}
+                        : tr('فتح Sign-in method في Firebase', 'Open Firebase Sign-in method')}
                     </span>
                   </a>
                 )}

@@ -168,13 +168,13 @@ export function DashboardTab({
     (p) =>
       p.dateKey === todayKey &&
       p.category === 'exit_permit' &&
-      (p.badgeNumber.startsWith('STU-') || p.idNumber.startsWith('stu_')),
+      ((p.badgeNumber || '').startsWith('STU-') || (p.idNumber || '').startsWith('stu_')),
   ).length;
   const visitsOnlyInside = permits.filter(
     (p) =>
       p.status === 'inside' &&
       p.category !== 'vehicle' &&
-      !(p.category === 'exit_permit' && (p.badgeNumber.startsWith('STU-') || p.idNumber.startsWith('stu_'))),
+      !(p.category === 'exit_permit' && ((p.badgeNumber || '').startsWith('STU-') || (p.idNumber || '').startsWith('stu_'))),
   ).length;
 
   const handleInit = async () => {

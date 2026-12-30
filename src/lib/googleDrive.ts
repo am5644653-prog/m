@@ -67,16 +67,50 @@ export async function ensureDriveAccessToken(forcePrompt = false): Promise<strin
   }
 
   const currentUser = auth.currentUser;
-  const result =
-    currentUser && !currentUser.isAnonymous
-      ? await reauthenticateWithPopup(currentUser, googleProvider)
-      : await signInWithPopup(auth, googleProvider);
+  let result;
+  try {
+    result =
+      currentUser && !currentUser.isAnonymous
+        ? await reauthenticateWithPopup(currentUser, googleProvider)
+        : await signInWithPopup(auth, googleProvider);
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/user-mismatch') {
+      try {
+        result = await signInWithPopup(auth, googleProvider);
+      } catch (retryErr) {
+        const retryCode = (retryErr as { code?: string })?.code || '';
+        throw new DriveAuthError(mapGoogleAuthError(retryCode));
+      }
+    } else {
+      throw new DriveAuthError(mapGoogleAuthError(code));
+    }
+  }
   const credential = GoogleAuthProvider.credentialFromResult(result);
   if (!credential?.accessToken) {
     throw new DriveAuthError('تعذر الحصول على صلاحية الوصول إلى Google Drive. حاول مرة أخرى.');
   }
   setDriveAccessToken(credential.accessToken);
   return credential.accessToken;
+}
+
+function mapGoogleAuthError(code: string): string {
+  switch (code) {
+    case 'auth/operation-not-allowed':
+    case 'auth/admin-restricted-operation':
+      return 'خدمة تسجيل الدخول عبر Google غير مفعّلة في Firebase Console (Authentication ← Sign-in method ← Google ← Enable). يرجى تفعيلها ثم إعادة المحاولة.';
+    case 'auth/popup-blocked':
+      return 'تم حجب نافذة Google المنبثقة. اسمح بالنوافذ المنبثقة أو افتح التطبيق في متصفح Chrome ثم حاول مرة أخرى.';
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'تم إغلاق نافذة تسجيل دخول Google قبل الإكمال.';
+    case 'auth/unauthorized-domain':
+      return 'هذا النطاق غير مضاف في Authorized domains داخل إعدادات Firebase Authentication.';
+    case 'auth/network-request-failed':
+      return 'تعذر الاتصال بالإنترنت — تحقق من الشبكة وحاول مرة أخرى.';
+    default:
+      return `تعذر ربط حساب Google (${code || 'خطأ غير معروف'}). حاول مرة أخرى.`;
+  }
 }
 
 async function driveFetch(url: string, init: RequestInit, token: string): Promise<Response> {

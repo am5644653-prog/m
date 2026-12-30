@@ -28,7 +28,6 @@ import {
   CarFront,
   Clock,
   FileSpreadsheet,
-  FileText,
   GraduationCap,
   HardHat,
   History,
@@ -876,8 +875,21 @@ export default function App() {
         }
       } catch (err) {
         const code = (err as { code?: string })?.code || '';
-        if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
-          setAuthError('تعذر تسجيل دخول الإدارة عبر Google. تأكد من السماح بالنوافذ المنبثقة والمحاولة مرة أخرى.');
+        if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+          setAuthError(
+            'يلزم تفعيل تسجيل الدخول عبر Google من لوحة Firebase: Authentication ← Sign-in method ← Google ← Enable، ثم المحاولة مرة أخرى.',
+          );
+        } else if (code === 'auth/unauthorized-domain') {
+          const host = typeof window !== 'undefined' ? window.location.hostname : '';
+          setAuthError(
+            `هذا النطاق غير مضاف في Authorized domains داخل Firebase Authentication: ${host}`,
+          );
+        } else if (code === 'auth/popup-blocked') {
+          setAuthError('تم حجب نافذة Google المنبثقة. اسمح بالنوافذ المنبثقة ثم حاول مرة أخرى.');
+        } else if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+          setAuthError(
+            `تعذر تسجيل دخول الإدارة عبر Google${code ? ` (${code})` : ''}. تأكد من السماح بالنوافذ المنبثقة والمحاولة مرة أخرى.`,
+          );
         }
       } finally {
         setSigningIn(false);
@@ -3260,7 +3272,7 @@ export default function App() {
         pushToast('warning', tr('لم يتم رفع أي صور — تأكد من الربط مع Google Drive', 'No photos uploaded — check Google Drive connection'));
         return;
       }
-      const nextUrls = [...(incident.photoUrls || []), ...uploaded].slice(0, 12);
+      const nextUrls = [...(incident.photoUrls || []), ...uploaded].slice(0, 5);
       await updateDoc(doc(db, 'incidents', incident.id), {
         photoUrls: nextUrls,
         updatedAt: serverTimestamp(),
@@ -3684,7 +3696,7 @@ export default function App() {
   // Live badge counters
   const isStudentExit = (p: GatePermit) =>
     p.category === 'exit_permit' &&
-    (p.badgeNumber.startsWith('STU-') || p.idNumber.startsWith('stu_'));
+    ((p.badgeNumber || '').startsWith('STU-') || (p.idNumber || '').startsWith('stu_'));
   const todayAttCount = attendance.filter((a) => a.dateKey === cairoNow.dateKey).length;
   const insideVisitsCount = permits.filter(
     (p) => p.status === 'inside' && p.category !== 'vehicle' && !isStudentExit(p),

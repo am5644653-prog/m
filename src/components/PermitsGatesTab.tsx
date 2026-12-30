@@ -301,11 +301,11 @@ export function PermitsGatesTab({
       if (filter !== 'all' && filter !== 'inside' && p.category !== filter) return false;
       if (q) {
         return (
-          p.fullName.toLowerCase().includes(q) ||
-          p.companyOrRelation.toLowerCase().includes(q) ||
-          p.vehiclePlate.toLowerCase().includes(q) ||
-          p.purpose.toLowerCase().includes(q) ||
-          p.badgeNumber.toLowerCase().includes(q)
+          (p.fullName || '').toLowerCase().includes(q) ||
+          (p.companyOrRelation || '').toLowerCase().includes(q) ||
+          (p.vehiclePlate || '').toLowerCase().includes(q) ||
+          (p.purpose || '').toLowerCase().includes(q) ||
+          (p.badgeNumber || '').toLowerCase().includes(q)
         );
       }
       return true;
@@ -331,7 +331,7 @@ export function PermitsGatesTab({
         gate,
         entryTime:
           canEditTime && /^\d{2}:\d{2}$/.test(manualEntryTime) ? manualEntryTime : nowTimeStr,
-        expectedHours: Math.min(24, Math.max(1, Math.round(settings.workerOvertimeHours || 4))),
+        expectedHours: Math.min(24, Math.max(1, Math.round(Number(settings.workerOvertimeHours) || 4))),
         badgeNumber: '',
         notes,
         idCardFrontFile,
