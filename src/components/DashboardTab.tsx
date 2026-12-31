@@ -43,6 +43,7 @@ import type {
   ResidentLog,
   SecurityKey,
   SecurityShift,
+  SosAlert,
 } from '../types';
 import {
   isWorkerRoleType,
@@ -65,6 +66,7 @@ import {
   ACTIVITY_CATEGORY_LABELS,
   type ActivityLogEntry,
 } from '../lib/activityLog';
+import { AnalyticsPanel } from './AnalyticsPanel';
 
 interface DashboardTabProps {
   todayKey: string;
@@ -96,6 +98,8 @@ interface DashboardTabProps {
   onOpenQuickSearch?: (startScanner?: boolean) => void;
   onQuickExitPermit?: (permit: GatePermit) => Promise<void>;
   onAttachIncidentPhotos?: (incident: IncidentReport, files: File[]) => Promise<void>;
+  sosAlerts?: SosAlert[];
+  onOpenShiftReport?: () => void;
 }
 
 export function DashboardTab({
@@ -121,6 +125,7 @@ export function DashboardTab({
   onOpenQuickSearch,
   onQuickExitPermit,
   onAttachIncidentPhotos,
+  onOpenShiftReport,
 }: DashboardTabProps) {
   const { isEn, tr } = useLang();
   const [initializing, setInitializing] = useState(false);
@@ -326,7 +331,7 @@ export function DashboardTab({
               <div>
                 <h3 className="text-xs font-black text-white">{tr('البوابة الرئيسية', 'Main Gate')}</h3>
                 <p className="text-[10px] text-slate-400">
-                  {tr('موظفين · طلاب · أحوال · زائرين', 'Staff · Students · Status · Visitors')}
+                  {tr('موظفين · طلاب · الأمن والشرطة · أحوال · زائرين', 'Staff · Students · Security & Police · Status · Visitors')}
                 </p>
               </div>
             </div>
@@ -352,6 +357,17 @@ export function DashboardTab({
                   {tr('الطلاب (متأخرين / خروج مبكر)', 'Students (Late / Early Exit)')}
                 </span>
                 <span className="font-mono text-[11px] text-sky-300">{todayStudentMovements}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('security_service', 'main_gate')}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950/65 hover:bg-sky-500/15 border border-slate-800 hover:border-sky-500/40 flex items-center justify-between text-xs font-bold text-slate-100 transition cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <ShieldCheck className="w-3.5 h-3.5 text-cyan-300" />
+                  {tr('الأمن والشرطة', 'Security & Police')}
+                </span>
+                <span className="font-mono text-[11px] text-cyan-300">{companyOnDutyCount + policeOnDutyCount}</span>
               </button>
               <button
                 type="button"
@@ -949,6 +965,16 @@ export function DashboardTab({
             <Eye className="w-4 h-4 text-amber-300" />
             <span>{tr('معاينة / طباعة A4', 'Preview / Print A4')}</span>
           </button>
+          {onOpenShiftReport && (
+            <button
+              type="button"
+              onClick={onOpenShiftReport}
+              className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Printer className="w-4 h-4" />
+              <span>{tr('تقرير تسليم الوردية', 'Shift Handover Report')}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1499,6 +1525,15 @@ export function DashboardTab({
           </div>
         </div>
       )}
+
+      {/* Weekly / Monthly Analytics & Excel Export */}
+      <AnalyticsPanel
+        todayKey={todayKey}
+        attendance={attendance}
+        permits={permits}
+        incidents={incidents}
+        gates={settings.gates}
+      />
     </div>
   );
 }

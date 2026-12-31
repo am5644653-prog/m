@@ -436,6 +436,66 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["orgId", "name", "grade", "photoUrl", "gate", "gateTags", "drivers", "notes", "isCustom", "updatedByUid", "updatedByName", "createdAt", "updatedAt"]
+    },
+    "ControlRoomAccess": {
+      "title": "ControlRoomAccess",
+      "description": "Email-based allowlist entry granting a verified Google account access to Control Room (optionally full admin).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120, "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["control_room", "admin"] },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "displayName", "role", "active", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "SosAlert": {
+      "title": "SosAlert",
+      "description": "Real-time emergency SOS alert triggered from any campus gate for immediate Control Room response.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["schutz-alex"] },
+        "category": { "type": "string", "enum": ["security", "medical", "fire", "assist"] },
+        "gate": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "guardName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 300 },
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "monthKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}$", "maxLength": 7 },
+        "timeStr": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "status": { "type": "string", "enum": ["active", "acknowledged", "resolved"] },
+        "acknowledgedBy": { "type": "string", "maxLength": 120 },
+        "resolvedBy": { "type": "string", "maxLength": 120 },
+        "resolvedTime": { "type": "string", "maxLength": 5 },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "category", "gate", "guardName", "note", "dateKey", "monthKey", "timeStr", "status", "acknowledgedBy", "resolvedBy", "resolvedTime", "recordedByUid", "createdAt", "updatedAt"]
+    },
+    "GateInstruction": {
+      "title": "GateInstruction",
+      "description": "Instant operational instruction or directive broadcast from Control Room to all or specific gates.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["schutz-alex"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "priority": { "type": "string", "enum": ["info", "important", "urgent"] },
+        "targetGate": { "type": "string", "enum": ["all", "main_gate", "nursery_gate", "workers_gate", "garage_gate"] },
+        "active": { "type": "boolean" },
+        "pinned": { "type": "boolean" },
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "timeStr": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "title", "message", "priority", "targetGate", "active", "pinned", "dateKey", "timeStr", "authorName", "createdByUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -514,6 +574,18 @@
     "/students/{studentId}": {
       "schema": { "$ref": "StudentRecord" },
       "description": "Editable student profile overrides and custom students including photos and authorized pickup drivers."
+    },
+    "/control_room_access/{accessId}": {
+      "schema": { "$ref": "ControlRoomAccess" },
+      "description": "Email-based allowlist granting verified Google accounts access to Control Room (and optional admin role)."
+    },
+    "/sos_alerts/{alertId}": {
+      "schema": { "$ref": "SosAlert" },
+      "description": "Live emergency SOS alerts triggered by gates and managed by Control Room."
+    },
+    "/gate_instructions/{instructionId}": {
+      "schema": { "$ref": "GateInstruction" },
+      "description": "Instant operational instructions broadcast from Control Room to all or specific gates."
     }
   }
 }

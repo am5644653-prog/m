@@ -22,6 +22,8 @@ export const WORKSPACE_SCOPES = [
 ] as const;
 
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.addScope('email');
+googleProvider.addScope('profile');
 WORKSPACE_SCOPES.forEach((scope) => googleProvider.addScope(scope));
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
@@ -126,6 +128,14 @@ export function createSafeId(prefix: string): string {
   const ts = Date.now().toString(36);
   const cleaned = prefix.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20) || 'rec';
   return `${cleaned}_${ts}_${rand}`.slice(0, 120);
+}
+
+export function emailToAccessId(email: string): string {
+  return email
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '_')
+    .slice(0, 120);
 }
 
 export async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {

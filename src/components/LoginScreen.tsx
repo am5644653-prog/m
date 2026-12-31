@@ -19,7 +19,7 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { StationId } from '../types';
 import { LanguageToggle, useLang } from '../lib/i18n';
-import { SchutzLogo } from './SchutzLogo';
+import { AnimatedSchutzLogo } from './AnimatedSchutzLogo';
 import { AppDownloadPanel } from './AppDownloadPanel';
 
 interface GateOption {
@@ -38,8 +38,8 @@ const GATE_OPTIONS: GateOption[] = [
     id: 'main_gate',
     labelAr: 'البوابة الرئيسية',
     labelEn: 'Main Gate',
-    descAr: 'الموظفين · الطلاب · أحوال البوابة · الزائرين',
-    descEn: 'Staff · Students · Gate Status · Visitors',
+    descAr: 'الموظفين · الطلاب · الأمن والشرطة · أحوال البوابة · الزائرين',
+    descEn: 'Staff · Students · Security & Police · Gate Status · Visitors',
     icon: ShieldCheck,
     activeClass: 'border-sky-400 bg-sky-500/15 ring-1 ring-sky-400/50',
     iconClass: 'bg-sky-500/20 text-sky-300',
@@ -163,9 +163,7 @@ export function LoginScreen({
         </div>
 
         <div className="text-center mb-5">
-          <div className="w-20 h-20 mx-auto mb-3 rounded-2xl bg-white border border-sky-400/40 flex items-center justify-center shadow-lg p-1.5 overflow-hidden">
-            <SchutzLogo />
-          </div>
+          <AnimatedSchutzLogo active={signingIn} />
           <h1 className="text-xl sm:text-2xl font-black tracking-wide text-white">
             SCHUTZ SECURITY M D T
           </h1>
@@ -239,9 +237,28 @@ export function LoginScreen({
                 </button>
               </div>
               <p className="text-[11px] text-slate-400">
-                {tr('البريد:', 'Email:')} {pendingUser.email}
+                {tr('البريد:', 'Email:')}{' '}
+                {pendingUser.email ||
+                  pendingUser.providerData?.[0]?.email ||
+                  tr('غير متوفر', 'Not available')}
               </p>
             </div>
+
+            {!pendingUser.emailVerified && (
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-400 hover:to-emerald-500 text-slate-950 font-extrabold text-sm shadow-lg shadow-teal-500/20 transition flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>
+                  {tr(
+                    'الدخول للبوابة مباشرة بالاسم فقط (بدون إيميل)',
+                    'Enter Gate Directly with Name Only (No Email)',
+                  )}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"

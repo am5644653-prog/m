@@ -51,6 +51,19 @@ service cloud.firestore {
         );
     }
 
+    function emailToAccessId(email) {
+      return email.lower().replace('[^a-z0-9]', '_');
+    }
+
+    function hasControlRoomEmail() {
+      return isSignedIn()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && exists(/databases/$(database)/documents/control_room_access/$(emailToAccessId(request.auth.token.email)))
+        && get(/databases/$(database)/documents/control_room_access/$(emailToAccessId(request.auth.token.email))).data.active == true
+        && get(/databases/$(database)/documents/control_room_access/$(emailToAccessId(request.auth.token.email))).data.email.lower() == request.auth.token.email.lower();
+    }
+
     function isAdmin() {
       return isBootstrappedAdmin()
         || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)))
@@ -59,14 +72,24 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/members/$(request.auth.uid))
           && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.active == true
           && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'admin'
+        )
+        || (
+          hasControlRoomEmail()
+          && get(/databases/$(database)/documents/control_room_access/$(emailToAccessId(request.auth.token.email))).data.role == 'admin'
         );
     }
 
     function isSupervisor() {
-      return isSignedIn()
+      return (
+        isSignedIn()
         && exists(/databases/$(database)/documents/members/$(request.auth.uid))
         && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.active == true
-        && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'supervisor';
+        && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'supervisor'
+      )
+      || (
+        hasControlRoomEmail()
+        && get(/databases/$(database)/documents/control_room_access/$(emailToAccessId(request.auth.token.email))).data.role == 'control_room'
+      );
     }
 
     function isAuthorizedMember() {
@@ -1067,6 +1090,151 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'grade', 'photoUrl', 'gate', 'gateTags', 'drivers', 'notes', 'updatedByUid', 'updatedByName', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(studentId);
+    }
+
+    // ------------------------------------------------------------------
+    // 20. Control Room Email Allowlist (PII isolated; admin write)
+    // ------------------------------------------------------------------
+    function isValidControlRoomAccess(data) {
+      return isValidId(data.id)
+        && isValidString(data.email, 3, 120)
+        && data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && isValidString(data.displayName, 1, 120)
+        && data.role in ['control_room', 'admin']
+        && data.active is bool
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /control_room_access/{accessId} {
+      allow get: if isSignedIn()
+        && isValidId(accessId)
+        && (
+          (
+            'email' in request.auth.token
+            && request.auth.token.email is string
+            && accessId == emailToAccessId(request.auth.token.email)
+          )
+          || isAdmin()
+        );
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(accessId)
+        && incoming().keys().hasAll(['id', 'email', 'displayName', 'role', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['id', 'email', 'displayName', 'role', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidControlRoomAccess(incoming())
+        && incoming().id == accessId
+        && accessId == emailToAccessId(incoming().email)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(accessId)
+        && isValidControlRoomAccess(incoming())
+        && incoming().id == existing().id
+        && incoming().email == existing().email
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'active', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(accessId);
+    }
+
+    // ------------------------------------------------------------------
+    // 21. Emergency SOS Alerts (Gates create; Control Room/Admin manage)
+    // ------------------------------------------------------------------
+    function isValidSosAlert(data) {
+      return isValidOrg(data)
+        && data.category in ['security', 'medical', 'fire', 'assist']
+        && isValidString(data.gate, 1, 100)
+        && isValidString(data.guardName, 1, 120)
+        && isValidString(data.note, 0, 300)
+        && isValidDateKey(data.dateKey)
+        && isValidMonthKey(data.monthKey)
+        && isValidTime(data.timeStr)
+        && data.status in ['active', 'acknowledged', 'resolved']
+        && isValidString(data.acknowledgedBy, 0, 120)
+        && isValidString(data.resolvedBy, 0, 120)
+        && isOptionalTime(data.resolvedTime)
+        && isValidId(data.recordedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /sos_alerts/{alertId} {
+      allow get: if isAuthorizedMember() && isValidId(alertId);
+      allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
+      allow create: if isAuthorizedMember()
+        && isValidId(alertId)
+        && incoming().keys().hasAll(['orgId', 'category', 'gate', 'guardName', 'note', 'dateKey', 'monthKey', 'timeStr', 'status', 'acknowledgedBy', 'resolvedBy', 'resolvedTime', 'recordedByUid', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'category', 'gate', 'guardName', 'note', 'dateKey', 'monthKey', 'timeStr', 'status', 'acknowledgedBy', 'resolvedBy', 'resolvedTime', 'recordedByUid', 'createdAt', 'updatedAt'])
+        && isValidSosAlert(incoming())
+        && incoming().status == 'active'
+        && incoming().recordedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAuthorizedMember()
+        && isValidId(alertId)
+        && isValidSosAlert(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().recordedByUid == existing().recordedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            (isAdmin() || isSupervisor())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acknowledgedBy', 'resolvedBy', 'resolvedTime', 'updatedAt'])
+          )
+          || (
+            existing().recordedByUid == request.auth.uid
+            && existing().status == 'active'
+            && incoming().status == 'resolved'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedBy', 'resolvedTime', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(alertId);
+    }
+
+    // ------------------------------------------------------------------
+    // 22. Instant Gate Instructions Board (All gates read; Control Room write)
+    // ------------------------------------------------------------------
+    function isValidGateInstruction(data) {
+      return isValidOrg(data)
+        && isValidString(data.title, 2, 140)
+        && isValidString(data.message, 2, 600)
+        && data.priority in ['info', 'important', 'urgent']
+        && data.targetGate in ['all', 'main_gate', 'nursery_gate', 'workers_gate', 'garage_gate']
+        && data.active is bool
+        && data.pinned is bool
+        && isValidDateKey(data.dateKey)
+        && isValidTime(data.timeStr)
+        && isValidString(data.authorName, 1, 120)
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /gate_instructions/{instructionId} {
+      allow get: if isAuthorizedMember() && isValidId(instructionId);
+      allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
+      allow create: if (isAdmin() || isSupervisor())
+        && isValidId(instructionId)
+        && incoming().keys().hasAll(['orgId', 'title', 'message', 'priority', 'targetGate', 'active', 'pinned', 'dateKey', 'timeStr', 'authorName', 'createdByUid', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'title', 'message', 'priority', 'targetGate', 'active', 'pinned', 'dateKey', 'timeStr', 'authorName', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidGateInstruction(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if (isAdmin() || isSupervisor())
+        && isValidId(instructionId)
+        && isValidGateInstruction(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'priority', 'targetGate', 'active', 'pinned', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(instructionId);
     }
   }
 }

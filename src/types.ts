@@ -69,6 +69,10 @@ export type ResidentMovementType = 'exit' | 'travel';
 export type ResidentLogStatus = 'out' | 'returned';
 export type SecurityServiceUnit = 'company_security' | 'police_service';
 export type SecurityShiftStatus = 'on_duty' | 'completed';
+export type SosAlertCategory = 'security' | 'medical' | 'fire' | 'assist';
+export type SosAlertStatus = 'active' | 'acknowledged' | 'resolved';
+export type GateInstructionPriority = 'info' | 'important' | 'urgent';
+export type GateInstructionTarget = 'all' | 'main_gate' | 'nursery_gate' | 'workers_gate' | 'garage_gate';
 
 export interface MemberDoc {
   uid: string;
@@ -78,6 +82,19 @@ export interface MemberDoc {
   gate: string;
   shift: string;
   phone: string;
+  active: boolean;
+  createdByUid: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export type ControlRoomAccessRole = 'control_room' | 'admin';
+
+export interface ControlRoomAccessDoc {
+  id: string;
+  email: string;
+  displayName: string;
+  role: ControlRoomAccessRole;
   active: boolean;
   createdByUid: string;
   createdAt?: Timestamp | null;
@@ -585,6 +602,69 @@ export const SECURITY_UNIT_LABELS: Record<SecurityServiceUnit, string> = {
 export const SECURITY_SHIFT_STATUS_LABELS: Record<SecurityShiftStatus, string> = {
   on_duty: 'في الخدمة الآن',
   completed: 'منتهي',
+};
+
+export interface SosAlert {
+  id: string;
+  orgId: typeof ORG_ID;
+  category: SosAlertCategory;
+  gate: string;
+  guardName: string;
+  note: string;
+  dateKey: string;
+  monthKey: string;
+  timeStr: string;
+  status: SosAlertStatus;
+  acknowledgedBy: string;
+  resolvedBy: string;
+  resolvedTime: string;
+  recordedByUid: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export const SOS_CATEGORY_LABELS: Record<SosAlertCategory, { ar: string; en: string }> = {
+  security: { ar: 'طارئ أمني', en: 'Security Emergency' },
+  medical: { ar: 'طارئ طبي / إسعاف', en: 'Medical Emergency' },
+  fire: { ar: 'حريق / إخلاء', en: 'Fire / Evacuation' },
+  assist: { ar: 'مساعدة فورية', en: 'Immediate Assist' },
+};
+
+export const SOS_STATUS_LABELS: Record<SosAlertStatus, { ar: string; en: string }> = {
+  active: { ar: 'نشط — يحتاج استجابة', en: 'Active — Needs Response' },
+  acknowledged: { ar: 'جاري التعامل', en: 'In Progress' },
+  resolved: { ar: 'تمت المعالجة', en: 'Resolved' },
+};
+
+export interface GateInstruction {
+  id: string;
+  orgId: typeof ORG_ID;
+  title: string;
+  message: string;
+  priority: GateInstructionPriority;
+  targetGate: GateInstructionTarget;
+  active: boolean;
+  pinned: boolean;
+  dateKey: string;
+  timeStr: string;
+  authorName: string;
+  createdByUid: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export const INSTRUCTION_PRIORITY_LABELS: Record<GateInstructionPriority, { ar: string; en: string }> = {
+  info: { ar: 'توجيه عام', en: 'General' },
+  important: { ar: 'هام', en: 'Important' },
+  urgent: { ar: 'عاجل وفوري', en: 'Urgent' },
+};
+
+export const INSTRUCTION_TARGET_LABELS: Record<GateInstructionTarget, { ar: string; en: string }> = {
+  all: { ar: 'كل البوابات', en: 'All Gates' },
+  main_gate: { ar: 'البوابة الرئيسية', en: 'Main Gate' },
+  nursery_gate: { ar: 'بوابة الحضانة 2', en: 'Nursery Gate 2' },
+  workers_gate: { ar: 'بوابة العمال', en: 'Workers Gate' },
+  garage_gate: { ar: 'بوابة الجراج', en: 'Garage Gate' },
 };
 
 export function clampStr(val: string, maxLen: number): string {

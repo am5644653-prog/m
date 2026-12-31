@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   GoogleAuthProvider,
   onAuthStateChanged,
@@ -42,6 +42,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Siren,
   UserCheck,
   Users,
   Wifi,
@@ -52,6 +53,7 @@ import {
   clearDriveAccessToken,
   createSafeId,
   db,
+  emailToAccessId,
   getCachedDriveToken,
   googleProvider,
   handleFirestoreError,
@@ -103,10 +105,15 @@ import {
   type AttendanceRecord,
   type AttendanceRoleType,
   type CampusSettings,
+  type ControlRoomAccessDoc,
+  type ControlRoomAccessRole,
   type GateCondition,
   type GateCustody,
   type GateCustodyType,
   type GateHandover,
+  type GateInstruction,
+  type GateInstructionPriority,
+  type GateInstructionTarget,
   type GatePermit,
   type GateSession,
   type IncidentReport,
@@ -127,6 +134,9 @@ import {
   type RosterPerson,
   type SecurityKey,
   type SecurityShift,
+  SOS_CATEGORY_LABELS,
+  type SosAlert,
+  type SosAlertCategory,
   type StationId,
   type StudentOverrideDoc,
   type TeamProfile,
@@ -162,6 +172,19 @@ import { AppDownloadPanel } from './components/AppDownloadPanel';
 import { BottomQuickBar } from './components/BottomQuickBar';
 import { QuickSearchModal } from './components/QuickSearchModal';
 import { useOnlineStatus, usePWAInstall } from './lib/usePWAInstall';
+import { SplashScreen } from './components/SplashScreen';
+import { SosTriggerModal } from './components/SosButtonModal';
+import { ControlRoomAlertBanner } from './components/ControlRoomAlertBanner';
+import { ShiftHandoverReportModal } from './components/ShiftHandoverReportModal';
+import { GateInstructionsBanner } from './components/GateInstructionsBanner';
+import { GateInstructionsModal } from './components/GateInstructionsModal';
+import {
+  getAlertSoundEnabled,
+  playSosAlertSound,
+  playSoundTestChime,
+  playWarningChime,
+  setAlertSoundEnabled,
+} from './lib/alertSound';
 
 interface ConfirmState {
   open: boolean;
@@ -180,6 +203,7 @@ export default function App() {
 
   const [accessChecked, setAccessChecked] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [hasControlRoomGrant, setHasControlRoomGrant] = useState(false);
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [memberProfile, setMemberProfile] = useState<MemberDoc | null>(null);
 
@@ -260,6 +284,25 @@ export default function App() {
   const [studentOverrides, setStudentOverrides] = useState<StudentOverrideDoc[]>([]);
   const [officialReports, setOfficialReports] = useState<OfficialReport[]>([]);
   const [members, setMembers] = useState<MemberDoc[]>([]);
+  const [controlRoomList, setControlRoomList] = useState<ControlRoomAccessDoc[]>([]);
+  const [sosAlerts, setSosAlerts] = useState<SosAlert[]>([]);
+  const [gateInstructions, setGateInstructions] = useState<GateInstruction[]>([]);
+  const [instructionsModalOpen, setInstructionsModalOpen] = useState(false);
+  const [sosModalOpen, setSosModalOpen] = useState(false);
+  const [sendingSos, setSendingSos] = useState(false);
+  const [shiftReportOpen, setShiftReportOpen] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => getAlertSoundEnabled());
+  const [bootSplashDone, setBootSplashDone] = useState(false);
+  const [gateSplash, setGateSplash] = useState<{ title: string; subtitle: string } | null>(null);
+
+  const sosInitRef = useRef(false);
+  const seenSosIdsRef = useRef<Set<string>>(new Set());
+  const incInitRef = useRef(false);
+  const seenIncIdsRef = useRef<Set<string>>(new Set());
+  const instInitRef = useRef(false);
+  const seenInstIdsRef = useRef<Set<string>>(new Set());
+  const isControlRoomViewRef = useRef(false);
+  const effectiveStationRef = useRef<StationId>('main_gate');
 
   // Active Shift Operator (for quick gate switching on shared tablets)
   const [selectedProfileId, setSelectedProfileId] = useState<string>('');
@@ -341,6 +384,8 @@ export default function App() {
       if (!nextUser) {
         clearDriveAccessToken();
         setIsAdmin(false);
+        setHasControlRoomGrant(false);
+        setControlRoomList([]);
         setIsAuthorized(false);
         setMemberProfile(null);
         setAccessChecked(true);
@@ -354,6 +399,7 @@ export default function App() {
       if (nextUser.isAnonymous) {
         clearDriveAccessToken();
         setIsAdmin(false);
+        setHasControlRoomGrant(false);
         setIsAuthorized(true);
         setMemberProfile(null);
         setAccessChecked(true);
@@ -362,6 +408,7 @@ export default function App() {
 
       if (verified && BOOTSTRAPPED_ADMIN_EMAILS.some((e) => e.toLowerCase() === email)) {
         setIsAdmin(true);
+        setHasControlRoomGrant(true);
         setIsAuthorized(true);
         setMemberProfile(null);
         setAccessChecked(true);
@@ -369,7 +416,21 @@ export default function App() {
       }
 
       if (!verified) {
+        if (!email) {
+          // Stale/malformed session with no email and no verification — clear it so Name + Gate login opens cleanly.
+          clearDriveAccessToken();
+          setIsAdmin(false);
+          setHasControlRoomGrant(false);
+          setControlRoomList([]);
+          setIsAuthorized(false);
+          setMemberProfile(null);
+          setAccessChecked(true);
+          void signOut(auth).catch(() => {});
+          return;
+        }
         setIsAdmin(false);
+        setHasControlRoomGrant(false);
+        setControlRoomList([]);
         setIsAuthorized(false);
         setMemberProfile(null);
         setAccessChecked(true);
@@ -377,21 +438,33 @@ export default function App() {
       }
 
       try {
-        const [adminSnap, memberSnap] = await Promise.all([
+        const accessId = emailToAccessId(email);
+        const [adminSnap, memberSnap, crSnap] = await Promise.all([
           getDoc(doc(db, 'admins', nextUser.uid)),
           getDoc(doc(db, 'members', nextUser.uid)),
+          accessId ? getDoc(doc(db, 'control_room_access', accessId)) : Promise.resolve(null),
         ]);
 
         const adminExists = adminSnap.exists();
         const memData = memberSnap.exists() ? (memberSnap.data() as MemberDoc) : null;
+        const crData = crSnap && crSnap.exists() ? (crSnap.data() as ControlRoomAccessDoc) : null;
+        const validCrGrant = Boolean(
+          crData && crData.active && crData.email.toLowerCase() === email,
+        );
         const explicitlyDisabled = Boolean(memData && memData.active === false);
 
-        setIsAdmin(adminExists || Boolean(memData && memData.active && memData.role === 'admin'));
-        setIsAuthorized(adminExists || !explicitlyDisabled);
+        setIsAdmin(
+          adminExists ||
+            Boolean(memData && memData.active && memData.role === 'admin') ||
+            Boolean(validCrGrant && crData?.role === 'admin'),
+        );
+        setHasControlRoomGrant(validCrGrant);
+        setIsAuthorized(adminExists || validCrGrant || !explicitlyDisabled);
         setMemberProfile(memData);
       } catch (err) {
         console.error('Access lookup failed:', err);
         setIsAdmin(false);
+        setHasControlRoomGrant(false);
         setIsAuthorized(true);
         setMemberProfile(null);
       } finally {
@@ -530,7 +603,7 @@ export default function App() {
       ),
     );
 
-    // Incidents
+    // Incidents (with warning sound on newly arrived high/critical open incidents in Control Room)
     unsubs.push(
       onSnapshot(
         query(collection(db, 'incidents'), where('orgId', '==', ORG_ID), limit(120)),
@@ -538,9 +611,75 @@ export default function App() {
           const rows = snap.docs
             .map((d) => ({ ...(d.data() as Omit<IncidentReport, 'id'>), id: d.id }))
             .sort((a, b) => `${b.dateKey} ${b.timeStr}`.localeCompare(`${a.dateKey} ${a.timeStr}`));
+          if (incInitRef.current) {
+            const hasNewCritical = rows.some(
+              (r) =>
+                r.status === 'open' &&
+                (r.severity === 'high' || r.severity === 'critical') &&
+                !seenIncIdsRef.current.has(r.id),
+            );
+            if (hasNewCritical && isControlRoomViewRef.current) {
+              playWarningChime();
+            }
+          }
+          incInitRef.current = true;
+          seenIncIdsRef.current = new Set(rows.map((r) => r.id));
           setIncidents(rows);
         },
         (err) => handleFirestoreError(err, OperationType.LIST, 'incidents'),
+      ),
+    );
+
+    // Real-time SOS Emergency Alerts
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'sos_alerts'), where('orgId', '==', ORG_ID), limit(30)),
+        (snap) => {
+          const rows = snap.docs
+            .map((d) => ({ ...(d.data() as Omit<SosAlert, 'id'>), id: d.id }))
+            .sort((a, b) => `${b.dateKey} ${b.timeStr}`.localeCompare(`${a.dateKey} ${a.timeStr}`));
+          if (sosInitRef.current) {
+            const newActive = rows.filter(
+              (a) => a.status === 'active' && !seenSosIdsRef.current.has(a.id),
+            );
+            if (newActive.length > 0 && isControlRoomViewRef.current) {
+              playSosAlertSound();
+            }
+          }
+          sosInitRef.current = true;
+          seenSosIdsRef.current = new Set(rows.map((a) => a.id));
+          setSosAlerts(rows);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'sos_alerts'),
+      ),
+    );
+
+    // Live Instant Gate Instructions Board
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'gate_instructions'), where('orgId', '==', ORG_ID), limit(30)),
+        (snap) => {
+          const rows = snap.docs
+            .map((d) => ({ ...(d.data() as Omit<GateInstruction, 'id'>), id: d.id }))
+            .sort((a, b) => `${b.dateKey} ${b.timeStr}`.localeCompare(`${a.dateKey} ${a.timeStr}`));
+          if (instInitRef.current) {
+            const st = effectiveStationRef.current;
+            const hasNewImportant = rows.some(
+              (r) =>
+                r.active &&
+                (r.priority === 'urgent' || r.priority === 'important') &&
+                !seenInstIdsRef.current.has(r.id) &&
+                (st === 'control_room' || r.targetGate === 'all' || r.targetGate === st),
+            );
+            if (hasNewImportant) {
+              playWarningChime();
+            }
+          }
+          instInitRef.current = true;
+          seenInstIdsRef.current = new Set(rows.map((r) => r.id));
+          setGateInstructions(rows);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'gate_instructions'),
       ),
     );
 
@@ -694,7 +833,7 @@ export default function App() {
       ),
     );
 
-    // Admin-only members PII collection
+    // Admin-only members PII & Control Room allowlist collections
     if (isAdmin) {
       unsubs.push(
         onSnapshot(
@@ -703,6 +842,18 @@ export default function App() {
             setMembers(snap.docs.map((d) => d.data() as MemberDoc));
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'members'),
+        ),
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'control_room_access'), limit(100)),
+          (snap) => {
+            const rows = snap.docs
+              .map((d) => d.data() as ControlRoomAccessDoc)
+              .sort((a, b) => a.email.localeCompare(b.email));
+            setControlRoomList(rows);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'control_room_access'),
         ),
       );
     }
@@ -719,9 +870,9 @@ export default function App() {
   const isSupervisor = Boolean(
     memberProfile && memberProfile.active && memberProfile.role === 'supervisor',
   );
-  const canEditTime = isAdmin || isControlRoom || isSupervisor;
+  const canEditTime = isAdmin || isControlRoom || isSupervisor || hasControlRoomGrant;
 
-  const canAccessControlRoom = isAdmin || isControlRoom;
+  const canAccessControlRoom = isAdmin || isControlRoom || hasControlRoomGrant;
 
   // If a non-admin session somehow points to control_room, clear it cleanly so they pick a gate
   useEffect(() => {
@@ -815,12 +966,181 @@ export default function App() {
     setActiveStation(stationId);
     setActiveTab(stationId === 'control_room' ? 'dashboard' : 'attendance');
     setSelectedProfileId('');
+    setGateSplash({
+      title: STATION_GATE_LABELS[stationId],
+      subtitle: `${cleanName} — ${stationId === 'control_room' ? 'لوحة العمليات والتحكم' : 'جاري فتح البوابة...'}`,
+    });
     try {
       localStorage.setItem('schutz_gate_session', JSON.stringify(nextSession));
       localStorage.setItem('schutz_active_station', stationId);
     } catch {
       // ignore storage errors
     }
+  };
+
+  const handleToggleAlertSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    setAlertSoundEnabled(next);
+    if (next) {
+      playSoundTestChime();
+      pushToast('success', tr('تم تفعيل صوت التنبيهات في غرفة التحكم', 'Control Room alert sounds enabled'));
+    } else {
+      pushToast('info', tr('تم كتم صوت التنبيهات', 'Alert sounds muted'));
+    }
+  };
+
+  const handleSendSos = async (category: SosAlertCategory, note: string) => {
+    if (!uid) return;
+    setSendingSos(true);
+    const id = createSafeId('sos');
+    const now = getCairoParts();
+    try {
+      await setDoc(doc(db, 'sos_alerts', id), {
+        orgId: ORG_ID,
+        category,
+        gate: clampStr(activeOperator.gate || 'البوابة الرئيسية', 100),
+        guardName: clampStr(activeOperator.name || 'حارس البوابة', 120),
+        note: clampStr(note, 300),
+        dateKey: now.dateKey,
+        monthKey: now.monthKey,
+        timeStr: now.timeStr,
+        status: 'active',
+        acknowledgedBy: '',
+        resolvedBy: '',
+        resolvedTime: '',
+        recordedByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      pushToast(
+        'warning',
+        tr(
+          `تم إرسال إنذار SOS (${SOS_CATEGORY_LABELS[category].ar}) فوراً لغرفة التحكم`,
+          `SOS alert (${SOS_CATEGORY_LABELS[category].en}) sent immediately to Control Room`,
+        ),
+      );
+    } catch (err) {
+      pushToast('error', tr('تعذر إرسال إنذار الطوارئ', 'Failed to send SOS alert'));
+      handleFirestoreError(err, OperationType.CREATE, `sos_alerts/${id}`);
+    } finally {
+      setSendingSos(false);
+    }
+  };
+
+  const handleAcknowledgeSos = async (alert: SosAlert) => {
+    try {
+      await updateDoc(doc(db, 'sos_alerts', alert.id), {
+        status: 'acknowledged',
+        acknowledgedBy: clampStr(activeOperator.name || 'غرفة التحكم', 120),
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('info', tr('تم استلام إنذار الطوارئ وجاري التعامل', 'SOS alert acknowledged'));
+    } catch (err) {
+      pushToast('error', tr('تعذر تحديث حالة الإنذار', 'Failed to update SOS status'));
+      handleFirestoreError(err, OperationType.UPDATE, `sos_alerts/${alert.id}`);
+    }
+  };
+
+  const handleResolveSos = async (alert: SosAlert) => {
+    const now = getCairoParts();
+    try {
+      await updateDoc(doc(db, 'sos_alerts', alert.id), {
+        status: 'resolved',
+        resolvedBy: clampStr(activeOperator.name || 'غرفة التحكم', 120),
+        resolvedTime: now.timeStr,
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('success', tr('تم إنهاء حالة الطوارئ بنجاح', 'SOS alert marked resolved'));
+    } catch (err) {
+      pushToast('error', tr('تعذر إنهاء حالة الطوارئ', 'Failed to resolve SOS alert'));
+      handleFirestoreError(err, OperationType.UPDATE, `sos_alerts/${alert.id}`);
+    }
+  };
+
+  const handlePublishInstruction = async (payload: {
+    title: string;
+    message: string;
+    priority: GateInstructionPriority;
+    targetGate: GateInstructionTarget;
+    pinned: boolean;
+  }) => {
+    if (!uid) return;
+    const id = createSafeId('inst');
+    const now = getCairoParts();
+    try {
+      await setDoc(doc(db, 'gate_instructions', id), {
+        orgId: ORG_ID,
+        title: clampStr(payload.title, 140),
+        message: clampStr(payload.message, 600),
+        priority: payload.priority,
+        targetGate: payload.targetGate,
+        active: true,
+        pinned: payload.pinned,
+        dateKey: now.dateKey,
+        timeStr: now.timeStr,
+        authorName: clampStr(activeOperator.name || 'غرفة التحكم', 120),
+        createdByUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('success', tr('تم نشر التعليمات الفورية على البوابات', 'Instruction broadcast immediately'));
+    } catch (err) {
+      pushToast('error', tr('تعذر نشر التعليمات', 'Failed to publish instruction'));
+      handleFirestoreError(err, OperationType.CREATE, `gate_instructions/${id}`);
+    }
+  };
+
+  const handleToggleInstructionActive = async (inst: GateInstruction) => {
+    try {
+      await updateDoc(doc(db, 'gate_instructions', inst.id), {
+        active: !inst.active,
+        updatedAt: serverTimestamp(),
+      });
+      pushToast(
+        'info',
+        inst.active
+          ? tr('تم إيقاف عرض التعميم على البوابات', 'Instruction paused')
+          : tr('تم إعادة تفعيل التعميم على البوابات', 'Instruction reactivated'),
+      );
+    } catch (err) {
+      pushToast('error', tr('تعذر تحديث حالة التعليمات', 'Failed to update instruction'));
+      handleFirestoreError(err, OperationType.UPDATE, `gate_instructions/${inst.id}`);
+    }
+  };
+
+  const handleToggleInstructionPinned = async (inst: GateInstruction) => {
+    try {
+      await updateDoc(doc(db, 'gate_instructions', inst.id), {
+        pinned: !inst.pinned,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      pushToast('error', tr('تعذر تحديث التثبيت', 'Failed to update pin'));
+      handleFirestoreError(err, OperationType.UPDATE, `gate_instructions/${inst.id}`);
+    }
+  };
+
+  const handleDeleteInstruction = (inst: GateInstruction) => {
+    if (!isAdmin) return;
+    setConfirmState({
+      open: true,
+      title: tr('حذف التعليمات', 'Delete Instruction'),
+      message: tr(
+        `هل تريد حذف التعميم "${inst.title}" نهائياً؟`,
+        `Permanently delete "${inst.title}"?`,
+      ),
+      onConfirm: async () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        try {
+          await deleteDoc(doc(db, 'gate_instructions', inst.id));
+          pushToast('success', tr('تم حذف التعليمات', 'Instruction deleted'));
+        } catch (err) {
+          pushToast('error', tr('تعذر حذف التعليمات', 'Failed to delete instruction'));
+          handleFirestoreError(err, OperationType.DELETE, `gate_instructions/${inst.id}`);
+        }
+      },
+    });
   };
 
   // Auth Actions
@@ -855,13 +1175,21 @@ export default function App() {
         let hasAdminAccess = isBootstrapped || (result.user.emailVerified && signedEmail === CONTROL_ROOM_EMAIL.toLowerCase());
         if (!hasAdminAccess && result.user.emailVerified) {
           try {
-            const [adminSnap, memberSnap] = await Promise.all([
+            const accessId = emailToAccessId(signedEmail);
+            const [adminSnap, memberSnap, crSnap] = await Promise.all([
               getDoc(doc(db, 'admins', result.user.uid)),
               getDoc(doc(db, 'members', result.user.uid)),
+              accessId ? getDoc(doc(db, 'control_room_access', accessId)) : Promise.resolve(null),
             ]);
             const memData = memberSnap.exists() ? (memberSnap.data() as MemberDoc) : null;
+            const crData = crSnap && crSnap.exists() ? (crSnap.data() as ControlRoomAccessDoc) : null;
+            const validCr = Boolean(
+              crData && crData.active && crData.email.toLowerCase() === signedEmail,
+            );
             hasAdminAccess =
-              adminSnap.exists() || Boolean(memData && memData.active && memData.role === 'admin');
+              adminSnap.exists() ||
+              validCr ||
+              Boolean(memData && memData.active && memData.role === 'admin');
           } catch {
             hasAdminAccess = false;
           }
@@ -906,6 +1234,9 @@ export default function App() {
 
     setSigningIn(true);
     try {
+      if (auth.currentUser && !auth.currentUser.isAnonymous && !auth.currentUser.emailVerified) {
+        await signOut(auth);
+      }
       await signInAnonymously(auth);
       applyGateSession(cleanName, stationId);
       pushToast('success', `مرحباً ${cleanName} — تم فتح ${STATION_GATE_LABELS[stationId]}`);
@@ -3382,6 +3713,102 @@ export default function App() {
     });
   };
 
+  const handleSaveControlRoomAccess = async (entry: {
+    email: string;
+    displayName: string;
+    role: ControlRoomAccessRole;
+  }) => {
+    if (!uid || !isAdmin) return;
+    const cleanEmail = entry.email.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanEmail) || cleanEmail.length > 120) {
+      pushToast('error', 'يرجى إدخال بريد Google إلكتروني صحيح');
+      return;
+    }
+    const cleanName = clampStr(entry.displayName.trim(), VALIDATION.maxName);
+    if (cleanName.length < 2) {
+      pushToast('error', 'يرجى إدخال الاسم');
+      return;
+    }
+    const id = emailToAccessId(cleanEmail);
+    if (!VALIDATION.idPattern.test(id)) {
+      pushToast('error', 'تعذر إنشاء معرف صالح لهذا البريد');
+      return;
+    }
+    const existing = controlRoomList.find((item) => item.id === id);
+    try {
+      if (existing) {
+        await updateDoc(doc(db, 'control_room_access', id), {
+          displayName: cleanName,
+          role: entry.role,
+          active: true,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'control_room_access', id), {
+          id,
+          email: cleanEmail,
+          displayName: cleanName,
+          role: entry.role,
+          active: true,
+          createdByUid: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      pushToast('success', `تم السماح لـ ${cleanName} (${cleanEmail}) بدخول غرفة التحكم`);
+    } catch (err) {
+      pushToast('error', 'تعذر إضافة البريد إلى غرفة التحكم');
+      handleFirestoreError(err, OperationType.WRITE, `control_room_access/${id}`);
+    }
+  };
+
+  const handleToggleControlRoomAccess = async (entry: ControlRoomAccessDoc) => {
+    if (!isAdmin) return;
+    try {
+      await updateDoc(doc(db, 'control_room_access', entry.id), {
+        active: !entry.active,
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('info', entry.active ? `تم إيقاف دخول ${entry.displayName}` : `تم تفعيل دخول ${entry.displayName}`);
+    } catch (err) {
+      pushToast('error', 'تعذر تحديث حالة الصلاحية');
+      handleFirestoreError(err, OperationType.UPDATE, `control_room_access/${entry.id}`);
+    }
+  };
+
+  const handleChangeControlRoomRole = async (entry: ControlRoomAccessDoc, role: ControlRoomAccessRole) => {
+    if (!isAdmin) return;
+    try {
+      await updateDoc(doc(db, 'control_room_access', entry.id), {
+        role,
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('success', `تم تحديث صلاحية ${entry.displayName}`);
+    } catch (err) {
+      pushToast('error', 'تعذر تحديث الصلاحية');
+      handleFirestoreError(err, OperationType.UPDATE, `control_room_access/${entry.id}`);
+    }
+  };
+
+  const handleDeleteControlRoomAccess = (entry: ControlRoomAccessDoc) => {
+    if (!isAdmin) return;
+    setConfirmState({
+      open: true,
+      title: 'إزالة صلاحية غرفة التحكم',
+      message: `هل تريد منع "${entry.displayName}" (${entry.email}) من دخول غرفة التحكم؟`,
+      onConfirm: async () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        try {
+          await deleteDoc(doc(db, 'control_room_access', entry.id));
+          pushToast('success', 'تمت الإزالة من قائمة غرفة التحكم');
+        } catch (err) {
+          pushToast('error', 'تعذر الإزالة');
+          handleFirestoreError(err, OperationType.DELETE, `control_room_access/${entry.id}`);
+        }
+      },
+    });
+  };
+
   const handleAddTeamProfile = async (p: {
     fullName: string;
     username: string;
@@ -3817,12 +4244,19 @@ export default function App() {
 
     return (
       <>
+        {!bootSplashDone && (
+          <SplashScreen durationMs={1650} onDone={() => setBootSplashDone(true)} />
+        )}
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
         <LoginScreen
           connectionState={connectionState}
           signingIn={signingIn}
           authError={authError}
-          pendingUser={user && !isAuthorized && !user.isAnonymous ? user : null}
+          pendingUser={
+            user && !isAuthorized && !user.isAnonymous && (Boolean(user.email) || user.emailVerified)
+              ? user
+              : null
+          }
           signedInUser={user && isAuthorized ? user : null}
           canAccessControlRoom={canAccessControlRoom}
           defaultName={gateSession?.name || memberProfile?.displayName || ''}
@@ -3841,6 +4275,9 @@ export default function App() {
   }
 
   const isLockedToSingleGate = gateSession.stationId !== 'control_room';
+  isControlRoomViewRef.current = !isLockedToSingleGate;
+  const myActiveSosAlert =
+    sosAlerts.find((a) => a.status === 'active' && a.recordedByUid === uid) ?? null;
 
   interface StationTool {
     id: AppTab;
@@ -3871,12 +4308,13 @@ export default function App() {
     {
       id: 'main_gate',
       label: tr('البوابة الرئيسية', 'Main Gate'),
-      shortDesc: tr('موظفين · طلاب · أحوال · زائرين', 'Staff · Students · Status · Visitors'),
+      shortDesc: tr('موظفين · طلاب · الأمن والشرطة · أحوال · زائرين', 'Staff · Students · Security & Police · Status · Visitors'),
       icon: ShieldCheck,
       accentActive: 'bg-sky-500 text-slate-950',
       items: [
         { id: 'attendance', key: 'main_att', label: tr('تسجيل الموظفين', 'Staff Check-in'), icon: UserCheck, badge: todayAttCount },
         { id: 'students', key: 'main_stu', label: tr('الطلاب (متأخرين / خروج مبكر)', 'Students (Late / Early Exit)'), icon: GraduationCap, badge: todayStudentExitsCount },
+        { id: 'security_service', key: 'main_sec', label: tr('الأمن والشرطة', 'Security & Police'), icon: ShieldCheck, badge: securityOnDutyCount },
         { id: 'handover', key: 'main_hnd', label: tr('أحوال البوابة', 'Gate Status'), icon: ArrowLeftRight },
         { id: 'permits_gates', key: 'main_vis', label: tr('تسجيل الزائرين', 'Visitors'), icon: Car, badge: visitorsInsideCount },
       ],
@@ -3949,6 +4387,7 @@ export default function App() {
   const effectiveStationId: StationId = isLockedToSingleGate
     ? gateSession.stationId
     : activeStation;
+  effectiveStationRef.current = effectiveStationId;
 
   const currentStation =
     stations.find((s) => s.id === effectiveStationId) ?? stations[stations.length - 1];
@@ -4018,6 +4457,17 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col">
+      {!bootSplashDone && (
+        <SplashScreen durationMs={1650} onDone={() => setBootSplashDone(true)} />
+      )}
+      {bootSplashDone && gateSplash && (
+        <SplashScreen
+          title={gateSplash.title}
+          subtitle={gateSplash.subtitle}
+          durationMs={950}
+          onDone={() => setGateSplash(null)}
+        />
+      )}
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       <ConfirmModal
         open={confirmState.open}
@@ -4185,6 +4635,19 @@ export default function App() {
             )}
             <button
               type="button"
+              onClick={() => setSosModalOpen(true)}
+              className={`p-2 px-2.5 rounded-xl border transition flex items-center gap-1.5 text-xs font-black cursor-pointer whitespace-nowrap ${
+                myActiveSosAlert
+                  ? 'pulse-danger bg-red-600 text-white border-red-300'
+                  : 'bg-red-600/20 hover:bg-red-600/35 text-red-200 border-red-500/50'
+              }`}
+              title={tr('إرسال إنذار طوارئ فوري لغرفة التحكم (SOS)', 'Send Emergency SOS to Control Room')}
+            >
+              <Siren className="w-4 h-4 shrink-0" />
+              <span>SOS</span>
+            </button>
+            <button
+              type="button"
               onClick={() => openQuickSearch(false)}
               className="p-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35 transition flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
               title={tr('بحث سريع ومسح QR', 'Quick Search & QR Scan')}
@@ -4315,6 +4778,32 @@ export default function App() {
         </div>
       </header>
 
+      {/* Live SOS & Overdue Alerts Strip (Control Room) */}
+      {!isLockedToSingleGate && (
+        <ControlRoomAlertBanner
+          todayKey={cairoNow.dateKey}
+          nowTimeStr={cairoNow.timeStr}
+          workerOvertimeHours={settings.workerOvertimeHours}
+          sosAlerts={sosAlerts}
+          permits={permits}
+          keys={keys}
+          soundEnabled={soundEnabled}
+          canManageSos={isAdmin || isSupervisor || hasControlRoomGrant || isControlRoom}
+          onToggleSound={handleToggleAlertSound}
+          onAcknowledgeSos={handleAcknowledgeSos}
+          onResolveSos={handleResolveSos}
+          onNavigate={(tab) => navigateToTab(tab, 'control_room')}
+        />
+      )}
+
+      {/* Live Instant Instructions Board (Visible on ALL 4 Gates + Control Room) */}
+      <GateInstructionsBanner
+        instructions={gateInstructions}
+        stationId={effectiveStationId}
+        canManage={isAdmin || isSupervisor || hasControlRoomGrant}
+        onOpenManager={() => setInstructionsModalOpen(true)}
+      />
+
       {/* Main Content */}
       <main className="max-w-7xl w-full mx-auto px-3 sm:px-4 py-4 pb-24 lg:pb-6 flex-1">
         {activeTab === 'dashboard' && (
@@ -4333,6 +4822,7 @@ export default function App() {
             securityShifts={securityShifts}
             residentLogs={residentLogs}
             activityEntries={activityEntries}
+            sosAlerts={sosAlerts}
             onNavigate={navigateToTab}
             onInitializeDefaults={handleInitializeDefaults}
             onCreateIncident={handleCreateIncident}
@@ -4341,6 +4831,7 @@ export default function App() {
             onOpenQuickSearch={openQuickSearch}
             onQuickExitPermit={(permit) => handlePermitExit(permit)}
             onAttachIncidentPhotos={handleAttachIncidentPhotos}
+            onOpenShiftReport={() => setShiftReportOpen(true)}
           />
         )}
 
@@ -4578,11 +5069,16 @@ export default function App() {
           <AdminTab
             settings={settings}
             members={members}
+            controlRoomAccess={controlRoomList}
             teamProfiles={teamProfiles}
             onSaveSettings={handleSaveSettings}
             onSaveMember={handleSaveMember}
             onToggleMemberActive={handleToggleMemberActive}
             onDeleteMember={handleDeleteMember}
+            onSaveControlRoomAccess={handleSaveControlRoomAccess}
+            onToggleControlRoomAccess={handleToggleControlRoomAccess}
+            onChangeControlRoomRole={handleChangeControlRoomRole}
+            onDeleteControlRoomAccess={handleDeleteControlRoomAccess}
             onAddTeamProfile={handleAddTeamProfile}
             onUpdateTeamProfile={handleUpdateTeamProfile}
             onDeleteTeamProfile={handleDeleteTeamProfile}
@@ -4615,6 +5111,43 @@ export default function App() {
         openIncidentsCount={openIncidentsCount}
         outKeysCount={outKeysCount}
         insideVisitsCount={effectiveStationId === 'workers_gate' ? workersInsideCount : visitorsInsideCount}
+      />
+
+      <SosTriggerModal
+        open={sosModalOpen}
+        gateName={activeOperator.gate}
+        guardName={activeOperator.name}
+        sending={sendingSos}
+        myActiveAlert={myActiveSosAlert}
+        onClose={() => setSosModalOpen(false)}
+        onSend={handleSendSos}
+        onCancelOwnAlert={handleResolveSos}
+      />
+
+      <ShiftHandoverReportModal
+        open={shiftReportOpen}
+        todayKey={cairoNow.dateKey}
+        nowTimeStr={cairoNow.timeStr}
+        settings={settings}
+        operator={activeOperator}
+        attendance={attendance}
+        permits={permits}
+        keys={keys}
+        incidents={incidents}
+        sosAlerts={sosAlerts}
+        onClose={() => setShiftReportOpen(false)}
+        onNotify={pushToast}
+      />
+
+      <GateInstructionsModal
+        open={instructionsModalOpen}
+        instructions={gateInstructions}
+        isAdmin={isAdmin}
+        onClose={() => setInstructionsModalOpen(false)}
+        onPublish={handlePublishInstruction}
+        onToggleActive={handleToggleInstructionActive}
+        onTogglePinned={handleToggleInstructionPinned}
+        onDelete={handleDeleteInstruction}
       />
     </div>
   );

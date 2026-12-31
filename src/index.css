@@ -70,6 +70,59 @@
   .pulse-danger {
     animation: pulseRed 2s infinite;
   }
+
+  .schutz-logo-enter {
+    animation: schutzEnter 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .schutz-emblem-float {
+    animation: schutzFloat 4.2s ease-in-out infinite;
+  }
+
+  .schutz-orbit-cw {
+    animation: schutzSpinCW 14s linear infinite;
+  }
+
+  .schutz-orbit-cw-fast {
+    animation: schutzSpinCW 3.2s linear infinite;
+  }
+
+  .schutz-orbit-ccw {
+    animation: schutzSpinCCW 18s linear infinite;
+  }
+
+  .schutz-orbit-ccw-fast {
+    animation: schutzSpinCCW 4s linear infinite;
+  }
+
+  .schutz-pulse-ring {
+    animation: schutzPulseWave 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+
+  .schutz-pulse-ring-delay {
+    animation-delay: 1.6s;
+  }
+
+  .schutz-halo {
+    animation: schutzHaloBreath 4s ease-in-out infinite;
+  }
+
+  .schutz-sheen {
+    animation: schutzSheenSweep 4.8s ease-in-out infinite;
+  }
+
+  .schutz-splash-bar {
+    animation: schutzSplashBar 1.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+}
+
+@keyframes schutzSplashBar {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
 }
 
 @keyframes pulseRed {
@@ -79,6 +132,84 @@
   }
   50% {
     box-shadow: 0 0 0 8px rgba(239, 68, 68, 0);
+  }
+}
+
+@keyframes schutzEnter {
+  0% {
+    opacity: 0;
+    transform: scale(0.76) translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes schutzFloat {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-2.5px) scale(1.035);
+  }
+}
+
+@keyframes schutzSpinCW {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes schutzSpinCCW {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes schutzPulseWave {
+  0% {
+    transform: scale(0.84);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.24);
+    opacity: 0;
+  }
+}
+
+@keyframes schutzHaloBreath {
+  0%,
+  100% {
+    opacity: 0.6;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes schutzSheenSweep {
+  0%,
+  60% {
+    transform: translateX(-140%) skewX(-22deg);
+    opacity: 0;
+  }
+  72% {
+    opacity: 0.9;
+  }
+  92%,
+  100% {
+    transform: translateX(360%) skewX(-22deg);
+    opacity: 0;
   }
 }
 

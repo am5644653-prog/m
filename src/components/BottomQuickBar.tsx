@@ -7,6 +7,7 @@ import {
   HardHat,
   KeyRound,
   Search,
+  ShieldCheck,
   UserCheck,
 } from 'lucide-react';
 import type { AppTab, StationId } from '../types';
@@ -49,9 +50,10 @@ export function BottomQuickBar({
       return [
         { id: 'att', labelAr: 'حضور', labelEn: 'Staff', icon: UserCheck, tab: 'attendance' },
         { id: 'stu', labelAr: 'طلاب', labelEn: 'Students', icon: GraduationCap, tab: 'students' },
+        { id: 'sec', labelAr: 'الأمن', labelEn: 'Security', icon: ShieldCheck, tab: 'security_service' },
         { id: 'vis', labelAr: 'زيارة', labelEn: 'Visit', icon: Car, tab: 'permits_gates', badge: insideVisitsCount },
         { id: 'hnd', labelAr: 'الأحوال', labelEn: 'Status', icon: ArrowLeftRight, tab: 'handover' },
-        { id: 'search', labelAr: 'بحث / QR', labelEn: 'Search', icon: Search, onClick: onOpenSearch, accent: 'text-sky-300' },
+        { id: 'search', labelAr: 'بحث', labelEn: 'Search', icon: Search, onClick: onOpenSearch, accent: 'text-sky-300' },
       ];
     }
     if (stationId === 'nursery_gate') {

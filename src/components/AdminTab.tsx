@@ -1,12 +1,21 @@
 import { useEffect, useState } from 'react';
-import { Check, Pencil, Plus, Save, Settings, ShieldCheck, Trash2, UserPlus, Users, X } from 'lucide-react';
-import type { CampusSettings, MemberDoc, MemberRole, TeamProfile } from '../types';
-import { VALIDATION } from '../types';
+import { Check, Pencil, Plus, Radio, Save, Settings, ShieldCheck, Trash2, UserPlus, Users, X } from 'lucide-react';
+import {
+  BOOTSTRAPPED_ADMIN_EMAILS,
+  VALIDATION,
+  type CampusSettings,
+  type ControlRoomAccessDoc,
+  type ControlRoomAccessRole,
+  type MemberDoc,
+  type MemberRole,
+  type TeamProfile,
+} from '../types';
 import { COMPANY_SECURITY_LIST, POLICE_SERVICE_LIST } from '../lib/defaultSecurity';
 
 interface AdminTabProps {
   settings: CampusSettings;
   members: MemberDoc[];
+  controlRoomAccess: ControlRoomAccessDoc[];
   teamProfiles: TeamProfile[];
   onSaveSettings: (next: Omit<CampusSettings, 'updatedByUid' | 'updatedAt'>) => Promise<void>;
   onSaveMember: (member: {
@@ -21,6 +30,14 @@ interface AdminTabProps {
   }) => Promise<void>;
   onToggleMemberActive: (member: MemberDoc) => Promise<void>;
   onDeleteMember: (member: MemberDoc) => void;
+  onSaveControlRoomAccess: (entry: {
+    email: string;
+    displayName: string;
+    role: ControlRoomAccessRole;
+  }) => Promise<void>;
+  onToggleControlRoomAccess: (entry: ControlRoomAccessDoc) => Promise<void>;
+  onChangeControlRoomRole: (entry: ControlRoomAccessDoc, role: ControlRoomAccessRole) => Promise<void>;
+  onDeleteControlRoomAccess: (entry: ControlRoomAccessDoc) => void;
   onAddTeamProfile: (profile: {
     fullName: string;
     username: string;
@@ -45,11 +62,16 @@ interface AdminTabProps {
 export function AdminTab({
   settings,
   members,
+  controlRoomAccess,
   teamProfiles,
   onSaveSettings,
   onSaveMember,
   onToggleMemberActive,
   onDeleteMember,
+  onSaveControlRoomAccess,
+  onToggleControlRoomAccess,
+  onChangeControlRoomRole,
+  onDeleteControlRoomAccess,
   onAddTeamProfile,
   onUpdateTeamProfile,
   onDeleteTeamProfile,
@@ -78,6 +100,12 @@ export function AdminTab({
     setMGate((prev) => (settings.gates.includes(prev) ? prev : settings.gates[0] || 'البوابة الرئيسية'));
     setMShift((prev) => (settings.shifts.includes(prev) ? prev : settings.shifts[0] || 'الوردية الصباحية (07:00 - 15:00)'));
   }, [settings]);
+
+  // Control Room Email Allowlist Form (no UID needed)
+  const [crEmail, setCrEmail] = useState('');
+  const [crName, setCrName] = useState('');
+  const [crRole, setCrRole] = useState<ControlRoomAccessRole>('control_room');
+  const [savingCr, setSavingCr] = useState(false);
 
   // Add Authorized Google Member Form
   const [mUid, setMUid] = useState('');
@@ -187,6 +215,26 @@ export function AdminTab({
       // Error surfaced via toast & console logging in parent handler
     } finally {
       setSavingMember(false);
+    }
+  };
+
+  const handleControlRoomSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!crEmail.trim() || !crName.trim()) return;
+    setSavingCr(true);
+    try {
+      await onSaveControlRoomAccess({
+        email: crEmail.trim(),
+        displayName: crName.trim(),
+        role: crRole,
+      });
+      setCrEmail('');
+      setCrName('');
+      setCrRole('control_room');
+    } catch {
+      // Error surfaced via toast & console logging in parent handler
+    } finally {
+      setSavingCr(false);
     }
   };
 
@@ -614,7 +662,143 @@ export function AdminTab({
         </div>
       </div>
 
-      {/* 3. Authorized Google Accounts (Cloud RBAC) */}
+      {/* 3. Control Room Email Allowlist (Easy — Email Only, No UID Needed) */}
+      <div className="glass-panel rounded-2xl overflow-hidden border border-teal-500/35">
+        <div className="p-5 border-b border-slate-800/80 flex items-center gap-2.5 text-teal-300">
+          <Radio className="w-5 h-5" />
+          <div>
+            <h2 className="text-base font-extrabold text-white">المصرح لهم بدخول غرفة التحكم (بالإيميل فقط)</h2>
+            <p className="text-xs text-slate-400">
+              أضف بريد Google لأي شخص تسمح له بدخول غرفة التحكم مباشرة دون الحاجة لرقم UID
+            </p>
+          </div>
+        </div>
+
+        <form
+          onSubmit={handleControlRoomSubmit}
+          className="p-4 border-b border-slate-800/80 bg-slate-950/40 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"
+        >
+          <input
+            type="email"
+            required
+            maxLength={120}
+            value={crEmail}
+            onChange={(e) => setCrEmail(e.target.value)}
+            placeholder="بريد Google الإلكتروني *"
+            className="bg-slate-950 border border-slate-700 focus:border-teal-400 rounded-xl px-3 py-2 text-xs text-white outline-none text-left"
+            dir="ltr"
+          />
+          <input
+            type="text"
+            required
+            maxLength={120}
+            value={crName}
+            onChange={(e) => setCrName(e.target.value)}
+            placeholder="اسم الشخص *"
+            className="bg-slate-950 border border-slate-700 focus:border-teal-400 rounded-xl px-3 py-2 text-xs text-white outline-none"
+          />
+          <select
+            value={crRole}
+            onChange={(e) => setCrRole(e.target.value as ControlRoomAccessRole)}
+            className="bg-slate-950 border border-slate-700 focus:border-teal-400 rounded-xl px-3 py-2 text-xs text-white outline-none"
+          >
+            <option value="control_room">غرفة التحكم فقط (بدون حذف)</option>
+            <option value="admin">مدير أمن كامل (Admin)</option>
+          </select>
+          <button
+            type="submit"
+            disabled={savingCr}
+            className="py-2 px-4 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-60 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>{savingCr ? 'جاري الإضافة...' : 'إضافة لغرفة التحكم'}</span>
+          </button>
+        </form>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-right text-xs">
+            <thead className="bg-slate-950/60 text-slate-400 border-b border-slate-800/80">
+              <tr>
+                <th className="py-3 px-4">الاسم والبريد</th>
+                <th className="py-3 px-3">الصلاحية</th>
+                <th className="py-3 px-3">الحالة</th>
+                <th className="py-3 px-4 text-left">إدارة</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60">
+              {BOOTSTRAPPED_ADMIN_EMAILS.map((email) => (
+                <tr key={email} className="bg-teal-500/5">
+                  <td className="py-3 px-4">
+                    <div className="font-bold text-slate-100">مدير النظام الأساسي</div>
+                    <div className="text-[11px] text-teal-300 font-mono text-left inline-block" dir="ltr">
+                      {email}
+                    </div>
+                  </td>
+                  <td className="py-3 px-3 text-teal-300 font-bold">مدير أمن كامل</td>
+                  <td className="py-3 px-3 text-emerald-400 font-bold">مفعل تلقائياً</td>
+                  <td className="py-3 px-4 text-left text-[11px] text-slate-500">ثابت</td>
+                </tr>
+              ))}
+              {controlRoomAccess.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="p-5 text-center text-slate-400">
+                    لم تتم إضافة إيميلات إضافية بعد. أضف أي بريد Google أعلاه للسماح له بدخول غرفة التحكم.
+                  </td>
+                </tr>
+              ) : (
+                controlRoomAccess.map((entry) => (
+                  <tr key={entry.id} className="hover:bg-slate-800/35">
+                    <td className="py-3 px-4">
+                      <div className="font-bold text-slate-100">{entry.displayName}</div>
+                      <div className="text-[11px] text-slate-400 font-mono text-left inline-block" dir="ltr">
+                        {entry.email}
+                      </div>
+                    </td>
+                    <td className="py-3 px-3">
+                      <select
+                        value={entry.role}
+                        onChange={(e) =>
+                          onChangeControlRoomRole(entry, e.target.value as ControlRoomAccessRole)
+                        }
+                        className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-200 outline-none"
+                      >
+                        <option value="control_room">غرفة التحكم (بدون حذف)</option>
+                        <option value="admin">مدير أمن كامل</option>
+                      </select>
+                    </td>
+                    <td className="py-3 px-3">
+                      <span className={entry.active ? 'text-emerald-400 font-bold' : 'text-red-400 font-bold'}>
+                        {entry.active ? 'مفعل' : 'موقوف'}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-left whitespace-nowrap">
+                      <div className="inline-flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onToggleControlRoomAccess(entry)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold cursor-pointer"
+                        >
+                          {entry.active ? 'إيقاف' : 'تفعيل'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteControlRoomAccess(entry)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10 cursor-pointer"
+                          title="إزالة"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* 4. Authorized Google Accounts (Cloud RBAC by UID) */}
       <div className="glass-panel rounded-2xl overflow-hidden">
         <div className="p-5 border-b border-slate-800/80 flex items-center gap-2.5 text-emerald-400">
           <ShieldCheck className="w-5 h-5" />
