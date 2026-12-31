@@ -405,7 +405,8 @@ export default function App() {
       }
 
       // If Google sign-in reports emailVerified=false locally, refresh token once to check live claim
-      if (!verified && nextUser.providerData.some((p) => p.providerId === 'google.com')) {
+      const isGoogleProviderUser = nextUser.providerData.some((p) => p.providerId === 'google.com');
+      if (!verified && isGoogleProviderUser) {
         try {
           const tokenResult = await nextUser.getIdTokenResult(true);
           if (tokenResult.claims.email_verified === true) {
@@ -426,6 +427,17 @@ export default function App() {
       }
 
       if (!verified) {
+        if (isGoogleProviderUser) {
+          // Allow non-admin Google-authenticated sessions (e.g. Workspace / non-Gmail accounts)
+          // to open Control Room when mode is any_google; admin & allowlist checks strictly stay email_verified-only.
+          setIsAdmin(false);
+          setHasControlRoomGrant(false);
+          setControlRoomList([]);
+          setIsAuthorized(true);
+          setMemberProfile(null);
+          setAccessChecked(true);
+          return;
+        }
         if (!email) {
           // Stale/malformed session with no email and no verification — clear it so Name + Gate login opens cleanly.
           clearDriveAccessToken();
@@ -883,6 +895,9 @@ export default function App() {
     memberProfile && memberProfile.active && memberProfile.role === 'supervisor',
   );
   const hasVerifiedGoogle = Boolean(user && !user.isAnonymous && user.emailVerified);
+  const hasGoogleSession = Boolean(
+    user && !user.isAnonymous && user.providerData.some((p) => p.providerId === 'google.com'),
+  );
   const isDisabledMember = Boolean(memberProfile && memberProfile.active === false);
 
   const canAccessControlRoom =
@@ -890,7 +905,7 @@ export default function App() {
     isControlRoom ||
     isSupervisor ||
     hasControlRoomGrant ||
-    (allowAnyGoogle && hasVerifiedGoogle && !isDisabledMember);
+    (allowAnyGoogle && (hasVerifiedGoogle || hasGoogleSession) && !isDisabledMember);
 
   const canEditTime =
     isAdmin || (canAccessControlRoom && (settings.controlRoomCanEditTime ?? true));
@@ -1193,8 +1208,9 @@ export default function App() {
       try {
         const result = await signInWithPopup(auth, googleLoginProvider);
         const signedEmail = result.user.email?.toLowerCase() || '';
+        const isGoogleAccount = result.user.providerData.some((p) => p.providerId === 'google.com');
         let verified = result.user.emailVerified;
-        if (!verified) {
+        if (!verified && isGoogleAccount) {
           try {
             const tokenResult = await result.user.getIdTokenResult(true);
             if (tokenResult.claims.email_verified === true) {
@@ -1212,7 +1228,7 @@ export default function App() {
         let isBlocked = false;
         let hasCrAccess = isBootstrapped || (verified && signedEmail === CONTROL_ROOM_EMAIL.toLowerCase());
         let liveMode: CampusSettings['controlRoomAccessMode'] = controlRoomAccessMode;
-        if (!hasCrAccess && verified) {
+        if (!hasCrAccess && (verified || isGoogleAccount)) {
           try {
             const settingsSnap = await getDoc(doc(db, 'settings', 'campus'));
             if (settingsSnap.exists()) {
@@ -1226,55 +1242,61 @@ export default function App() {
           }
 
           if (liveMode === 'allowlist_only') {
-            try {
-              const adminSnap = await getDoc(doc(db, 'admins', result.user.uid));
-              if (adminSnap.exists()) {
-                hasCrAccess = true;
-              }
-            } catch {
-              // ignore
-            }
-            if (!hasCrAccess) {
+            if (verified) {
               try {
-                const memberSnap = await getDoc(doc(db, 'members', result.user.uid));
-                const memData = memberSnap.exists() ? (memberSnap.data() as MemberDoc) : null;
-                if (memData && memData.active === false) {
-                  isBlocked = true;
-                } else if (memData && memData.active && memData.role === 'supervisor') {
+                const adminSnap = await getDoc(doc(db, 'admins', result.user.uid));
+                if (adminSnap.exists()) {
                   hasCrAccess = true;
                 }
               } catch {
                 // ignore
               }
-            }
-            if (!hasCrAccess && !isBlocked && signedEmail) {
-              try {
-                const accessSnap = await getDoc(
-                  doc(db, 'control_room_access', emailToAccessId(signedEmail)),
-                );
-                if (accessSnap.exists()) {
-                  const accessData = accessSnap.data() as ControlRoomAccessDoc;
-                  if (accessData.active) {
-                    hasCrAccess = true;
-                  } else {
+              if (!hasCrAccess) {
+                try {
+                  const memberSnap = await getDoc(doc(db, 'members', result.user.uid));
+                  const memData = memberSnap.exists() ? (memberSnap.data() as MemberDoc) : null;
+                  if (memData && memData.active === false) {
                     isBlocked = true;
+                  } else if (memData && memData.active && memData.role === 'supervisor') {
+                    hasCrAccess = true;
                   }
+                } catch {
+                  // ignore
                 }
-              } catch {
-                // ignore
+              }
+              if (!hasCrAccess && !isBlocked && signedEmail) {
+                try {
+                  const accessSnap = await getDoc(
+                    doc(db, 'control_room_access', emailToAccessId(signedEmail)),
+                  );
+                  if (accessSnap.exists()) {
+                    const accessData = accessSnap.data() as ControlRoomAccessDoc;
+                    if (accessData.active) {
+                      hasCrAccess = true;
+                    } else {
+                      isBlocked = true;
+                    }
+                  }
+                } catch {
+                  // ignore
+                }
               }
             }
           } else {
-            try {
-              const memberSnap = await getDoc(doc(db, 'members', result.user.uid));
-              const memData = memberSnap.exists() ? (memberSnap.data() as MemberDoc) : null;
-              if (memData && memData.active === false) {
-                isBlocked = true;
-              } else {
+            // any_google mode: allow any Google-authenticated session unless explicitly disabled in members
+            if (verified) {
+              try {
+                const memberSnap = await getDoc(doc(db, 'members', result.user.uid));
+                const memData = memberSnap.exists() ? (memberSnap.data() as MemberDoc) : null;
+                if (memData && memData.active === false) {
+                  isBlocked = true;
+                } else {
+                  hasCrAccess = true;
+                }
+              } catch {
                 hasCrAccess = true;
               }
-            } catch {
-              // Allow verified Google account to enter Control Room unless explicitly blocked
+            } else if (isGoogleAccount) {
               hasCrAccess = true;
             }
           }
@@ -1282,13 +1304,13 @@ export default function App() {
 
         if (isBlocked) {
           setAuthError('تم إيقاف هذا الحساب من قِبل مدير الأمن (active=false). تواصل معه لإعادة التفعيل.');
-        } else if (hasCrAccess && verified) {
+        } else if (hasCrAccess && (verified || (isGoogleAccount && liveMode === 'any_google'))) {
           applyGateSession(cleanName, 'control_room');
           pushToast('success', `مرحباً ${cleanName} — تم فتح غرفة التحكم`);
         } else if (liveMode === 'allowlist_only') {
-          setAuthError(`غرفة التحكم مقيّدة حالياً (allowlist_only). البريد غير مضاف في القائمة: ${signedEmail}`);
+          setAuthError(`غرفة التحكم مقيّدة حالياً للحسابات المضافة فقط. تواصل مع مدير الأمن لإضافة بريدك: ${signedEmail}`);
         } else {
-          setAuthError(`هذا البريد غير موثّق لدى Google (email_verified=false): ${signedEmail || result.user.uid}`);
+          setAuthError(`يرجى تسجيل الدخول بحساب Google لدخول غرفة التحكم (${signedEmail || result.user.uid}).`);
         }
       } catch (err) {
         const code = (err as { code?: string })?.code || '';

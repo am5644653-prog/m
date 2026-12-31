@@ -94,6 +94,15 @@ service cloud.firestore {
         || get(/databases/$(database)/documents/settings/campus).data.get('controlRoomCanManageSos', true) == true;
     }
 
+    function isGoogleProvider() {
+      return request.auth != null
+        && request.auth.token is map
+        && ('firebase' in request.auth.token)
+        && request.auth.token.firebase is map
+        && ('sign_in_provider' in request.auth.token.firebase)
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+
     function isSupervisor() {
       return (
         isSignedIn()
@@ -107,7 +116,7 @@ service cloud.firestore {
       )
       || (
         !isControlRoomAllowlistOnly()
-        && isSignedIn()
+        && (isSignedIn() || isGoogleProvider())
         && (
           !exists(/databases/$(database)/documents/members/$(request.auth.uid))
           || get(/databases/$(database)/documents/members/$(request.auth.uid)).data.active == true
@@ -118,7 +127,7 @@ service cloud.firestore {
     function isAuthorizedMember() {
       return isAnonymousSession()
         || isAdmin()
-        || (isSignedIn()
+        || ((isSignedIn() || isGoogleProvider())
           && (
             !exists(/databases/$(database)/documents/members/$(request.auth.uid))
             || get(/databases/$(database)/documents/members/$(request.auth.uid)).data.active == true
