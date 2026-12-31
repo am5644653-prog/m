@@ -244,6 +244,10 @@ export function LoginScreen({
                   pendingUser.providerData?.[0]?.email ||
                   tr('غير متوفر', 'Not available')}
               </p>
+              <p className="text-[10px] font-mono text-slate-400/90 text-left" dir="ltr">
+                reason: {pendingUser.emailVerified ? 'account_disabled' : 'email_verified=false'} · provider:{' '}
+                {pendingUser.providerData?.[0]?.providerId || 'unknown'}
+              </p>
             </div>
 
             {!pendingUser.emailVerified && (

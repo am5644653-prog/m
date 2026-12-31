@@ -392,7 +392,7 @@ export default function App() {
 
       setAccessChecked(false);
       const email = nextUser.email?.toLowerCase() || '';
-      const verified = nextUser.emailVerified;
+      let verified = nextUser.emailVerified;
 
       if (nextUser.isAnonymous) {
         clearDriveAccessToken();
@@ -402,6 +402,18 @@ export default function App() {
         setMemberProfile(null);
         setAccessChecked(true);
         return;
+      }
+
+      // If Google sign-in reports emailVerified=false locally, refresh token once to check live claim
+      if (!verified && nextUser.providerData.some((p) => p.providerId === 'google.com')) {
+        try {
+          const tokenResult = await nextUser.getIdTokenResult(true);
+          if (tokenResult.claims.email_verified === true) {
+            verified = true;
+          }
+        } catch {
+          // keep verified = false
+        }
       }
 
       if (verified && BOOTSTRAPPED_ADMIN_EMAILS.some((e) => e.toLowerCase() === email)) {
@@ -1181,14 +1193,26 @@ export default function App() {
       try {
         const result = await signInWithPopup(auth, googleLoginProvider);
         const signedEmail = result.user.email?.toLowerCase() || '';
+        let verified = result.user.emailVerified;
+        if (!verified) {
+          try {
+            const tokenResult = await result.user.getIdTokenResult(true);
+            if (tokenResult.claims.email_verified === true) {
+              verified = true;
+            }
+          } catch {
+            // keep false
+          }
+        }
+
         const isBootstrapped =
-          result.user.emailVerified &&
+          verified &&
           BOOTSTRAPPED_ADMIN_EMAILS.some((e) => e.toLowerCase() === signedEmail);
 
         let isBlocked = false;
-        let hasCrAccess = isBootstrapped || (result.user.emailVerified && signedEmail === CONTROL_ROOM_EMAIL.toLowerCase());
+        let hasCrAccess = isBootstrapped || (verified && signedEmail === CONTROL_ROOM_EMAIL.toLowerCase());
         let liveMode: CampusSettings['controlRoomAccessMode'] = controlRoomAccessMode;
-        if (!hasCrAccess && result.user.emailVerified) {
+        if (!hasCrAccess && verified) {
           try {
             const settingsSnap = await getDoc(doc(db, 'settings', 'campus'));
             if (settingsSnap.exists()) {
@@ -1257,17 +1281,18 @@ export default function App() {
         }
 
         if (isBlocked) {
-          setAuthError('تم إيقاف هذا الحساب من قِبل مدير الأمن. تواصل معه لإعادة التفعيل.');
-        } else if (hasCrAccess && result.user.emailVerified) {
+          setAuthError('تم إيقاف هذا الحساب من قِبل مدير الأمن (active=false). تواصل معه لإعادة التفعيل.');
+        } else if (hasCrAccess && verified) {
           applyGateSession(cleanName, 'control_room');
           pushToast('success', `مرحباً ${cleanName} — تم فتح غرفة التحكم`);
         } else if (liveMode === 'allowlist_only') {
-          setAuthError('غرفة التحكم مقيّدة للحسابات المصرح لها فقط. تواصل مع مدير الأمن لإضافة بريدك.');
+          setAuthError(`غرفة التحكم مقيّدة حالياً (allowlist_only). البريد غير مضاف في القائمة: ${signedEmail}`);
         } else {
-          setAuthError('يرجى تسجيل الدخول بحساب Google ببريد إلكتروني موثّق لدخول غرفة التحكم.');
+          setAuthError(`هذا البريد غير موثّق لدى Google (email_verified=false): ${signedEmail || result.user.uid}`);
         }
       } catch (err) {
         const code = (err as { code?: string })?.code || '';
+        const msg = (err as { message?: string })?.message || '';
         if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
           setAuthError(
             'يلزم تفعيل تسجيل الدخول عبر Google من لوحة Firebase: Authentication ← Sign-in method ← Google ← Enable، ثم المحاولة مرة أخرى.',
@@ -1281,7 +1306,7 @@ export default function App() {
           setAuthError('تم حجب نافذة Google المنبثقة. اسمح بالنوافذ المنبثقة ثم حاول مرة أخرى.');
         } else if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
           setAuthError(
-            `تعذر تسجيل دخول الإدارة عبر Google${code ? ` (${code})` : ''}. تأكد من السماح بالنوافذ المنبثقة والمحاولة مرة أخرى.`,
+            `تعذر تسجيل دخول الإدارة عبر Google${code ? ` (${code})` : ''}${msg ? ` — ${msg.slice(0, 120)}` : ''}`,
           );
         }
       } finally {
