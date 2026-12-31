@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  GoogleAuthProvider,
   onAuthStateChanged,
   signInAnonymously,
   signInWithPopup,
@@ -55,10 +54,9 @@ import {
   db,
   emailToAccessId,
   getCachedDriveToken,
-  googleProvider,
+  googleLoginProvider,
   handleFirestoreError,
   OperationType,
-  setDriveAccessToken,
   testConnection,
 } from './lib/firebase';
 import {
@@ -1181,11 +1179,7 @@ export default function App() {
 
       setSigningIn(true);
       try {
-        const result = await signInWithPopup(auth, googleProvider);
-        const credential = GoogleAuthProvider.credentialFromResult(result);
-        if (credential?.accessToken) {
-          setDriveAccessToken(credential.accessToken);
-        }
+        const result = await signInWithPopup(auth, googleLoginProvider);
         const signedEmail = result.user.email?.toLowerCase() || '';
         const isBootstrapped =
           result.user.emailVerified &&

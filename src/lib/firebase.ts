@@ -21,6 +21,13 @@ export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
 ] as const;
 
+// Clean Google sign-in provider for Control Room (no Drive/Sheets scopes required to log in)
+export const googleLoginProvider = new GoogleAuthProvider();
+googleLoginProvider.addScope('email');
+googleLoginProvider.addScope('profile');
+googleLoginProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Full Workspace provider used ONLY when the user clicks Google Drive / Google Sheets sync
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.addScope('email');
 googleProvider.addScope('profile');
