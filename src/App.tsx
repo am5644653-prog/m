@@ -157,7 +157,16 @@ import { FormsPrintTab } from './components/FormsPrintTab';
 import { ArchiveTab } from './components/ArchiveTab';
 import { AdminTab } from './components/AdminTab';
 import { GoogleSheetsModal } from './components/GoogleSheetsModal';
-import { uploadIdCardPhotosToDrive, uploadIncidentPhotosToDrive } from './lib/googleDrive';
+import {
+  deleteDriveFile,
+  downloadDriveBackupJson,
+  listDriveBackups,
+  uploadFullBackupToDrive,
+  uploadIdCardPhotosToDrive,
+  uploadIncidentPhotosToDrive,
+  type DriveFileSummary,
+  type FullDriveBackupPayload,
+} from './lib/googleDrive';
 import {
   LanguageToggle,
   translateGateName,
@@ -330,6 +339,17 @@ export default function App() {
   const { isInstallable: pwaInstallable, isInstalled: pwaInstalled } = usePWAInstall();
   const isOnline = useOnlineStatus();
   const [sheetsSyncing, setSheetsSyncing] = useState(false);
+  const [driveBackingUp, setDriveBackingUp] = useState(false);
+  const [loadingDriveBackups, setLoadingDriveBackups] = useState(false);
+  const [driveFolderUrl, setDriveFolderUrl] = useState<string | null>(null);
+  const [driveBackups, setDriveBackups] = useState<DriveFileSummary[]>([]);
+  const [autoDriveBackup, setAutoDriveBackup] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('schutz_auto_drive_backup') !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const [sheetUrl, setSheetUrl] = useState<string | null>(() => getSavedSpreadsheetUrl());
   const [vehiclePrefill, setVehiclePrefill] = useState<{
     fullName: string;
@@ -4217,13 +4237,189 @@ export default function App() {
     });
   };
 
-  // Google Sheets Full Sync (explicit confirmation before overwriting tabs)
+  const totalBackupRecords =
+    attendance.length +
+    permits.length +
+    keys.length +
+    keyLogs.length +
+    patrols.length +
+    handovers.length +
+    gateCustodies.length +
+    incidents.length +
+    officialReports.length +
+    roster.length +
+    regularVisitors.length +
+    residents.length +
+    residentLogs.length +
+    securityShifts.length +
+    studentOverrides.length +
+    teamProfiles.length +
+    sosAlerts.length +
+    gateInstructions.length;
+
+  const buildFullBackupPayload = (): FullDriveBackupPayload => {
+    const now = getCairoParts();
+    return {
+      schemaVersion: 1,
+      orgId: ORG_ID,
+      schoolNameAr: settings.schoolNameAr,
+      schoolNameEn: settings.schoolNameEn,
+      exportedAt: new Date().toISOString(),
+      dateKey: now.dateKey,
+      timeStr: now.timeStr,
+      exportedBy: activeOperator.name || user?.email || 'Control Room',
+      totalRecords: totalBackupRecords,
+      data: {
+        settings,
+        attendance,
+        permits,
+        keys,
+        keyLogs,
+        patrols,
+        gateHandovers: handovers,
+        gateCustodies,
+        incidents,
+        officialReports,
+        roster,
+        regularVisitors,
+        residents,
+        residentLogs,
+        securityShifts,
+        students: studentOverrides,
+        teamProfiles,
+        sosAlerts,
+        gateInstructions,
+      },
+    };
+  };
+
+  const handleToggleAutoDriveBackup = () => {
+    setAutoDriveBackup((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('schutz_auto_drive_backup', String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const handleRefreshDriveBackups = async () => {
+    setLoadingDriveBackups(true);
+    try {
+      const res = await listDriveBackups();
+      setDriveFolderUrl(res.folderUrl);
+      setDriveBackups(res.files);
+      pushToast(
+        'info',
+        res.files.length > 0
+          ? `تم تحديث قائمة النسخ (${res.files.length} ملف في Google Drive)`
+          : 'مجلد النسخ جاهز — لا توجد نسخ محفوظة بعد.',
+      );
+    } catch (err) {
+      pushToast(
+        'error',
+        err instanceof Error ? err.message : 'تعذر قراءة مجلد النسخ في Google Drive',
+      );
+    } finally {
+      setLoadingDriveBackups(false);
+    }
+  };
+
+  const handleBackupToDrive = () => {
+    const payload = buildFullBackupPayload();
+    setConfirmState({
+      open: true,
+      title: 'حفظ نسخة كاملة على Google Drive',
+      message: `سيتم حفظ نسخة احتياطية كاملة (${payload.totalRecords} سجل + الإعدادات) داخل مجلد «النسخ الاحتياطية الكاملة» في Google Drive وتحديث ملف schutz-latest-backup.json. هل تريد المتابعة؟`,
+      onConfirm: async () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        setDriveBackingUp(true);
+        try {
+          const res = await uploadFullBackupToDrive(payload);
+          setDriveFolderUrl(res.folderUrl);
+          setDriveBackups((prev) => {
+            const next = [res.file, res.latestFile, ...prev.filter((f) => f.id !== res.file.id && f.id !== res.latestFile.id)];
+            return next.slice(0, 25);
+          });
+          pushToast('success', `تم حفظ ${payload.totalRecords} سجل بنجاح في Google Drive`);
+        } catch (err) {
+          pushToast(
+            'error',
+            err instanceof Error ? err.message : 'تعذر حفظ النسخة الاحتياطية في Google Drive',
+          );
+        } finally {
+          setDriveBackingUp(false);
+        }
+      },
+    });
+  };
+
+  const handleDownloadDriveBackup = async (file: DriveFileSummary) => {
+    try {
+      const jsonText = await downloadDriveBackupJson(file.id);
+      const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = file.name.endsWith('.json') ? file.name : `${file.name}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      pushToast('success', `تم تحميل ${file.name}`);
+    } catch (err) {
+      pushToast(
+        'error',
+        err instanceof Error ? err.message : 'تعذر تحميل النسخة من Google Drive',
+      );
+    }
+  };
+
+  const handleDeleteDriveBackup = (file: DriveFileSummary) => {
+    setConfirmState({
+      open: true,
+      title: 'حذف نسخة احتياطية من Google Drive',
+      message: `هل تريد حذف الملف "${file.name}" نهائياً من Google Drive؟ لا يمكن التراجع عن هذا الإجراء.`,
+      onConfirm: async () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        try {
+          await deleteDriveFile(file.id);
+          setDriveBackups((prev) => prev.filter((f) => f.id !== file.id));
+          pushToast('success', 'تم حذف النسخة الاحتياطية من Google Drive');
+        } catch (err) {
+          pushToast(
+            'error',
+            err instanceof Error ? err.message : 'تعذر حذف الملف من Google Drive',
+          );
+        }
+      },
+    });
+  };
+
+  const handleDownloadLocalBackup = () => {
+    const payload = buildFullBackupPayload();
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `schutz-backup-${payload.dateKey}_${payload.timeStr.replace(/:/g, '-')}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    pushToast('success', `تم تحميل نسخة كاملة (${payload.totalRecords} سجل) على جهازك`);
+  };
+
+  // Google Sheets Full Sync (explicit confirmation before overwriting tabs + optional Drive backup)
   const handleSyncAllSheets = () => {
     setConfirmState({
       open: true,
-      title: 'مزامنة جميع السجلات مع Google Sheets',
-      message:
-        'سيتم إنشاء أو تحديث ملف «SCHUTZ SECURITY - السجل الكامل» وتقسيم كل البيانات في 15 ورقة مستقلة (بما فيها حركة وسفر المقيمين). هل تريد المتابعة؟',
+      title: 'مزامنة جميع السجلات مع Google Sheets و Google Drive',
+      message: autoDriveBackup
+        ? `سيتم تحديث ملف «SCHUTZ SECURITY - السجل الكامل» (15 ورقة مستقلة) وحفظ نسخة احتياطية كاملة (${totalBackupRecords} سجل) في Google Drive تلقائياً. هل تريد المتابعة؟`
+        : 'سيتم إنشاء أو تحديث ملف «SCHUTZ SECURITY - السجل الكامل» وتقسيم كل البيانات في 15 ورقة مستقلة (بما فيها حركة وسفر المقيمين). هل تريد المتابعة؟',
       onConfirm: async () => {
         setConfirmState((s) => ({ ...s, open: false }));
         setSheetsSyncing(true);
@@ -4244,11 +4440,30 @@ export default function App() {
             residentLogs,
           });
           setSheetUrl(res.spreadsheetUrl);
-          pushToast('success', `تمت مزامنة ${res.totalRows} سجل في 15 ورقة داخل Google Sheets`);
+
+          if (autoDriveBackup) {
+            const payload = buildFullBackupPayload();
+            const driveRes = await uploadFullBackupToDrive(payload);
+            setDriveFolderUrl(driveRes.folderUrl);
+            setDriveBackups((prev) => {
+              const next = [
+                driveRes.file,
+                driveRes.latestFile,
+                ...prev.filter((f) => f.id !== driveRes.file.id && f.id !== driveRes.latestFile.id),
+              ];
+              return next.slice(0, 25);
+            });
+            pushToast(
+              'success',
+              `تمت مزامنة ${res.totalRows} سجل في Sheets + حفظ نسخة كاملة (${payload.totalRecords} سجل) في Google Drive`,
+            );
+          } else {
+            pushToast('success', `تمت مزامنة ${res.totalRows} سجل في 15 ورقة داخل Google Sheets`);
+          }
         } catch (err) {
           pushToast(
             'error',
-            err instanceof Error ? err.message : 'تعذر المزامنة مع Google Sheets',
+            err instanceof Error ? err.message : 'تعذر المزامنة مع Google Sheets / Drive',
           );
         } finally {
           setSheetsSyncing(false);
@@ -4647,10 +4862,22 @@ export default function App() {
       <GoogleSheetsModal
         open={sheetsModalOpen}
         syncing={sheetsSyncing}
+        backingUp={driveBackingUp}
+        loadingBackups={loadingDriveBackups}
         sheetUrl={sheetUrl}
+        driveFolderUrl={driveFolderUrl}
+        driveBackups={driveBackups}
+        autoDriveBackup={autoDriveBackup}
+        totalBackupRecords={totalBackupRecords}
         connected={Boolean(getCachedDriveToken())}
         counts={sheetsCounts}
         onSyncAll={handleSyncAllSheets}
+        onBackupToDrive={handleBackupToDrive}
+        onRefreshBackups={handleRefreshDriveBackups}
+        onDownloadDriveBackup={handleDownloadDriveBackup}
+        onDeleteDriveBackup={handleDeleteDriveBackup}
+        onDownloadLocalBackup={handleDownloadLocalBackup}
+        onToggleAutoDriveBackup={handleToggleAutoDriveBackup}
         onSheetLinkChanged={setSheetUrl}
         onNotify={pushToast}
         onClose={() => setSheetsModalOpen(false)}
@@ -4835,10 +5062,10 @@ export default function App() {
                 type="button"
                 onClick={() => setSheetsModalOpen(true)}
                 className="p-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 transition flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
-                title={tr('الربط والمزامنة مع Google Sheets', 'Google Sheets Sync')}
+                title={tr('النسخ الاحتياطي الكامل على Google Drive و Google Sheets', 'Google Drive Backup & Google Sheets Sync')}
               >
                 <FileSpreadsheet className="w-4 h-4" />
-                <span className="hidden xl:inline">Google Sheets</span>
+                <span className="hidden xl:inline">Drive / Sheets</span>
                 {Boolean(getCachedDriveToken()) && (
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
                 )}

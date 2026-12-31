@@ -1,11 +1,30 @@
 import { useState } from 'react';
-import { CheckCircle2, ExternalLink, FileSpreadsheet, Link2, RefreshCw, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  CloudUpload,
+  Download,
+  ExternalLink,
+  FileSpreadsheet,
+  FolderOpen,
+  HardDrive,
+  Link2,
+  RefreshCw,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { DRIVE_BACKUPS_SUBFOLDER_NAME, type DriveFileSummary } from '../lib/googleDrive';
 import { SHEET_TABS, SHEETS_TITLE, setSavedSpreadsheetId } from '../lib/googleSheets';
 
 interface GoogleSheetsModalProps {
   open: boolean;
   syncing: boolean;
+  backingUp: boolean;
+  loadingBackups: boolean;
   sheetUrl: string | null;
+  driveFolderUrl: string | null;
+  driveBackups: DriveFileSummary[];
+  autoDriveBackup: boolean;
+  totalBackupRecords: number;
   connected: boolean;
   counts: {
     staffAttendance: number;
@@ -25,6 +44,12 @@ interface GoogleSheetsModalProps {
     residentLogs: number;
   };
   onSyncAll: () => void;
+  onBackupToDrive: () => void;
+  onRefreshBackups: () => void;
+  onDownloadDriveBackup: (file: DriveFileSummary) => void;
+  onDeleteDriveBackup: (file: DriveFileSummary) => void;
+  onDownloadLocalBackup: () => void;
+  onToggleAutoDriveBackup: () => void;
   onSheetLinkChanged: (url: string | null) => void;
   onNotify: (type: 'success' | 'error' | 'info' | 'warning', text: string) => void;
   onClose: () => void;
@@ -33,10 +58,22 @@ interface GoogleSheetsModalProps {
 export function GoogleSheetsModal({
   open,
   syncing,
+  backingUp,
+  loadingBackups,
   sheetUrl,
+  driveFolderUrl,
+  driveBackups,
+  autoDriveBackup,
+  totalBackupRecords,
   connected,
   counts,
   onSyncAll,
+  onBackupToDrive,
+  onRefreshBackups,
+  onDownloadDriveBackup,
+  onDeleteDriveBackup,
+  onDownloadLocalBackup,
+  onToggleAutoDriveBackup,
   onSheetLinkChanged,
   onNotify,
   onClose,
@@ -79,6 +116,21 @@ export function GoogleSheetsModal({
     { label: SHEET_TABS.residentLogs, count: counts.residentLogs },
   ];
 
+  const formatDate = (iso?: string) => {
+    if (!iso) return '';
+    try {
+      return new Date(iso).toLocaleString('ar-EG', {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch {
+      return iso;
+    }
+  };
+
   return (
     <div
       className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
@@ -92,13 +144,15 @@ export function GoogleSheetsModal({
         <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
-              <FileSpreadsheet className="w-6 h-6 text-emerald-400" />
+              <HardDrive className="w-6 h-6 text-emerald-400" />
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-black text-white">
-                الربط والمزامنة مع Google Sheets
+                Google Drive & Google Sheets
               </h2>
-              <p className="text-xs text-slate-400 mt-0.5">{SHEETS_TITLE}</p>
+              <p className="text-xs text-slate-400 mt-0.5">
+                نسخ احتياطي كامل لكل بيانات النظام على Google Drive + مزامنة 15 ورقة Sheets
+              </p>
             </div>
           </div>
           <button
@@ -111,16 +165,149 @@ export function GoogleSheetsModal({
           </button>
         </div>
 
-        {/* Connection status & main actions */}
+        {/* Section 1: Full Google Drive Backup Hub */}
+        <div className="rounded-2xl bg-sky-500/5 border border-sky-500/30 p-4 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <h3 className="text-sm font-black text-sky-300 flex items-center gap-2">
+                <CloudUpload className="w-4 h-4" />
+                <span>النسخ الاحتياطي الكامل على Google Drive</span>
+              </h3>
+              <p className="text-[11px] text-slate-300 leading-relaxed">
+                يحفظ جميع السجلات ({totalBackupRecords} سجل) بما فيها الحضور، الزيارات، المفاتيح، البلاغات،
+                الطلاب، الأمن والشرطة، المحاضر، المقيمين، التعليمات، وإنذارات SOS داخل مجلد:
+                <span className="text-white font-bold"> «{DRIVE_BACKUPS_SUBFOLDER_NAME}»</span>.
+              </p>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-lg border ${
+                connected
+                  ? 'text-emerald-300 border-emerald-500/30 bg-emerald-500/10'
+                  : 'text-amber-200 border-amber-500/30 bg-amber-500/10'
+              }`}
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>{connected ? 'متصل بـ Google Drive' : 'اضغط للحفظ والربط'}</span>
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onBackupToDrive}
+              disabled={backingUp || syncing}
+              className="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <CloudUpload className={`w-4 h-4 ${backingUp ? 'animate-bounce' : ''}`} />
+              <span>{backingUp ? 'جاري الرفع لـ Drive...' : 'حفظ نسخة كاملة على Google Drive'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onRefreshBackups}
+              disabled={loadingBackups}
+              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-slate-100 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <FolderOpen className="w-3.5 h-3.5" />
+              <span>{loadingBackups ? 'جاري التحديث...' : 'عرض النسخ المحفوظة'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onDownloadLocalBackup}
+              className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>تحميل على الجهاز (JSON)</span>
+            </button>
+
+            {driveFolderUrl && (
+              <a
+                href={driveFolderUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 border border-sky-500/30 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>فتح مجلد Drive</span>
+              </a>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onToggleAutoDriveBackup}
+            className={`w-full sm:w-auto px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+              autoDriveBackup
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                : 'border-slate-700 bg-slate-950/60 text-slate-400'
+            }`}
+          >
+            <CheckCircle2 className={`w-4 h-4 ${autoDriveBackup ? 'text-emerald-400' : 'text-slate-600'}`} />
+            <span>حفظ نسخة كاملة في Google Drive تلقائياً عند مزامنة Google Sheets</span>
+          </button>
+
+          {driveBackups.length > 0 && (
+            <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
+              <p className="text-[11px] font-bold text-slate-300">
+                أحدث النسخ المحفوظة في Google Drive ({driveBackups.length}):
+              </p>
+              <div className="max-h-44 overflow-y-auto space-y-1.5 pr-0.5">
+                {driveBackups.map((file) => (
+                  <div
+                    key={file.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950/75 border border-slate-800 text-[11px]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-mono text-slate-100 truncate text-left" dir="ltr">
+                        {file.name}
+                      </div>
+                      {file.createdTime && (
+                        <div className="text-[10px] text-slate-400">{formatDate(file.createdTime)}</div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <a
+                        href={file.webViewLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300"
+                        title="فتح في Google Drive"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => onDownloadDriveBackup(file)}
+                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 cursor-pointer"
+                        title="تحميل النسخة"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteDriveBackup(file)}
+                        className="p-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-300 cursor-pointer"
+                        title="حذف من Drive"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Section 2: Google Sheets Live Sync (15 separated tabs) */}
         <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800">
           <div className="flex items-center gap-2 text-xs font-bold">
-            <CheckCircle2
-              className={`w-4 h-4 ${connected ? 'text-emerald-400' : 'text-amber-400'}`}
-            />
+            <FileSpreadsheet className="w-4 h-4 text-emerald-400 shrink-0" />
             <span className={connected ? 'text-emerald-300' : 'text-amber-200'}>
               {connected
-                ? 'الحفظ التلقائي المباشر مفعّل لهذه الجلسة (كل عملية تسجيل أو تعديل تُحدّث الشيت تلقائياً).'
-                : 'اضغط «مزامنة جميع السجلات الآن» للربط بحساب Google وتفعيل الحفظ التلقائي.'}
+                ? `${SHEETS_TITLE} — الحفظ التلقائي المباشر مفعّل لهذه الجلسة.`
+                : 'اضغط «مزامنة جميع السجلات الآن» للربط بحساب Google وتحديث الـ 15 ورقة.'}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -138,7 +325,7 @@ export function GoogleSheetsModal({
             <button
               type="button"
               onClick={onSyncAll}
-              disabled={syncing}
+              disabled={syncing || backingUp}
               className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
@@ -147,7 +334,6 @@ export function GoogleSheetsModal({
           </div>
         </div>
 
-        {/* 15 Separated Sheet Tabs */}
         <div className="space-y-2">
           <h3 className="text-xs font-extrabold text-teal-300">
             الأوراق المنفصلة داخل ملف Google Sheets (15 ورقة مستقلة):

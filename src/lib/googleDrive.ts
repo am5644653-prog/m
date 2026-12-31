@@ -654,6 +654,185 @@ export async function deleteDriveFile(fileId: string): Promise<void> {
   }
 }
 
+export const DRIVE_BACKUPS_SUBFOLDER_NAME = 'النسخ الاحتياطية الكاملة';
+
+export interface FullDriveBackupPayload {
+  schemaVersion: 1;
+  orgId: string;
+  schoolNameAr: string;
+  schoolNameEn: string;
+  exportedAt: string;
+  dateKey: string;
+  timeStr: string;
+  exportedBy: string;
+  totalRecords: number;
+  data: {
+    settings: CampusSettings;
+    attendance: unknown[];
+    permits: unknown[];
+    keys: unknown[];
+    keyLogs: unknown[];
+    patrols: unknown[];
+    gateHandovers: unknown[];
+    gateCustodies: unknown[];
+    incidents: unknown[];
+    officialReports: unknown[];
+    roster: unknown[];
+    regularVisitors: unknown[];
+    residents: unknown[];
+    residentLogs: unknown[];
+    securityShifts: unknown[];
+    students: unknown[];
+    teamProfiles: unknown[];
+    sosAlerts: unknown[];
+    gateInstructions: unknown[];
+  };
+}
+
+async function uploadJsonMultipart(params: {
+  token: string;
+  folderId: string;
+  fileName: string;
+  jsonString: string;
+  existingFileId?: string;
+}): Promise<DriveFileSummary> {
+  const boundary = `schutz_json_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const metadata = params.existingFileId
+    ? { name: params.fileName, mimeType: 'application/json' }
+    : { name: params.fileName, mimeType: 'application/json', parents: [params.folderId] };
+
+  const body =
+    `--${boundary}\r\n` +
+    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+    `${JSON.stringify(metadata)}\r\n` +
+    `--${boundary}\r\n` +
+    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+    `${params.jsonString}\r\n` +
+    `--${boundary}--`;
+
+  const url = params.existingFileId
+    ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(params.existingFileId)}?uploadType=multipart&fields=id,name,webViewLink,createdTime,mimeType`
+    : DRIVE_UPLOAD_API;
+
+  const uploadRes = await driveFetch(
+    url,
+    {
+      method: params.existingFileId ? 'PATCH' : 'POST',
+      headers: {
+        'Content-Type': `multipart/related; boundary=${boundary}`,
+      },
+      body,
+    },
+    params.token,
+  );
+
+  if (!uploadRes.ok) {
+    const errText = await uploadRes.text().catch(() => '');
+    throw new Error(`تعذر حفظ النسخة الاحتياطية في Google Drive (${uploadRes.status}): ${errText}`);
+  }
+
+  const saved = (await uploadRes.json()) as DriveFileSummary;
+  return {
+    id: saved.id,
+    name: saved.name,
+    webViewLink: saved.webViewLink || `https://drive.google.com/file/d/${saved.id}/view`,
+    createdTime: saved.createdTime,
+    mimeType: saved.mimeType,
+  };
+}
+
+export async function uploadFullBackupToDrive(
+  payload: FullDriveBackupPayload,
+): Promise<{ file: DriveFileSummary; latestFile: DriveFileSummary; folderUrl: string }> {
+  const token = await ensureDriveAccessToken();
+  const rootFolderId = await findOrCreateFolder(token);
+  const backupsFolderId = await findOrCreateSubfolder(token, rootFolderId, DRIVE_BACKUPS_SUBFOLDER_NAME);
+  const folderUrl = `https://drive.google.com/drive/folders/${backupsFolderId}`;
+  const jsonString = JSON.stringify(payload, null, 2);
+
+  const safeTime = payload.timeStr.replace(/:/g, '-');
+  const datedName = sanitizeFileName(`schutz-backup-${payload.dateKey}_${safeTime}.json`);
+  const file = await uploadJsonMultipart({
+    token,
+    folderId: backupsFolderId,
+    fileName: datedName,
+    jsonString,
+  });
+
+  // Also keep a fixed latest snapshot file updated inside the same Drive folder
+  const latestName = 'schutz-latest-backup.json';
+  const q = encodeURIComponent(
+    `name = '${latestName}' and '${backupsFolderId}' in parents and trashed = false`,
+  );
+  let existingLatestId: string | undefined;
+  try {
+    const searchRes = await driveFetch(
+      `${DRIVE_FILES_API}?q=${q}&fields=files(id,name)&pageSize=3`,
+      { method: 'GET' },
+      token,
+    );
+    if (searchRes.ok) {
+      const searchData = (await searchRes.json()) as { files?: Array<{ id: string }> };
+      existingLatestId = searchData.files?.[0]?.id;
+    }
+  } catch {
+    // Fallback to creating a fresh latest file
+  }
+
+  const latestFile = await uploadJsonMultipart({
+    token,
+    folderId: backupsFolderId,
+    fileName: latestName,
+    jsonString,
+    existingFileId: existingLatestId,
+  });
+
+  return { file, latestFile, folderUrl };
+}
+
+export async function listDriveBackups(): Promise<{
+  folderId: string;
+  folderUrl: string;
+  files: DriveFileSummary[];
+}> {
+  const token = await ensureDriveAccessToken();
+  const rootFolderId = await findOrCreateFolder(token);
+  const backupsFolderId = await findOrCreateSubfolder(token, rootFolderId, DRIVE_BACKUPS_SUBFOLDER_NAME);
+  const q = encodeURIComponent(`'${backupsFolderId}' in parents and trashed = false`);
+  const res = await driveFetch(
+    `${DRIVE_FILES_API}?q=${q}&orderBy=createdTime desc&pageSize=25&fields=files(id,name,webViewLink,createdTime,mimeType)`,
+    { method: 'GET' },
+    token,
+  );
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`تعذر جلب النسخ الاحتياطية من Google Drive (${res.status}): ${errText}`);
+  }
+  const data = (await res.json()) as { files?: DriveFileSummary[] };
+  return {
+    folderId: backupsFolderId,
+    folderUrl: `https://drive.google.com/drive/folders/${backupsFolderId}`,
+    files: (data.files || []).map((f) => ({
+      ...f,
+      webViewLink: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`,
+    })),
+  };
+}
+
+export async function downloadDriveBackupJson(fileId: string): Promise<string> {
+  const token = await ensureDriveAccessToken();
+  const res = await driveFetch(
+    `${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?alt=media`,
+    { method: 'GET' },
+    token,
+  );
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`تعذر تحميل النسخة الاحتياطية من Google Drive (${res.status}): ${errText}`);
+  }
+  return res.text();
+}
+
 function wrapA4Html(title: string, settings: CampusSettings, bodyHtml: string, footerHtml?: string): string {
   const schoolAr = settings.schoolNameAr.includes('شودس')
     ? 'مدرسة شوتس الأمريكية'
