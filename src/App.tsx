@@ -863,18 +863,33 @@ export default function App() {
     };
   }, [authReady, uid, isAuthorized, isAdmin]);
 
-  // Only Supervisor and Control Room (or Admins) may manually enter/edit times
+  // Live Control Room policy flags from settings/campus
+  const controlRoomAccessMode = settings.controlRoomAccessMode ?? 'any_google';
+  const allowAnyGoogle = controlRoomAccessMode === 'any_google';
   const isControlRoom =
     Boolean(user?.emailVerified) &&
     (user?.email?.toLowerCase() || '') === CONTROL_ROOM_EMAIL.toLowerCase();
   const isSupervisor = Boolean(
     memberProfile && memberProfile.active && memberProfile.role === 'supervisor',
   );
-  const canEditTime = isAdmin || isControlRoom || isSupervisor || hasControlRoomGrant;
+  const hasVerifiedGoogle = Boolean(user && !user.isAnonymous && user.emailVerified);
+  const isDisabledMember = Boolean(memberProfile && memberProfile.active === false);
 
-  const canAccessControlRoom = isAdmin || isControlRoom || hasControlRoomGrant;
+  const canAccessControlRoom =
+    isAdmin ||
+    isControlRoom ||
+    isSupervisor ||
+    hasControlRoomGrant ||
+    (allowAnyGoogle && hasVerifiedGoogle && !isDisabledMember);
 
-  // If a non-admin session somehow points to control_room, clear it cleanly so they pick a gate
+  const canEditTime =
+    isAdmin || (canAccessControlRoom && (settings.controlRoomCanEditTime ?? true));
+  const canBroadcastInstructions =
+    isAdmin || (canAccessControlRoom && (settings.controlRoomCanBroadcast ?? true));
+  const canManageSosAlerts =
+    isAdmin || (canAccessControlRoom && (settings.controlRoomCanManageSos ?? true));
+
+  // If a session loses control_room eligibility (e.g. mode switched to allowlist_only), clear it cleanly
   useEffect(() => {
     if (!authReady || !accessChecked || !user || !isAuthorized) return;
     if (gateSession?.stationId === 'control_room' && !canAccessControlRoom) {
@@ -884,9 +899,13 @@ export default function App() {
       } catch {
         // ignore storage errors
       }
-      setAuthError('غرفة التحكم مخصصة لحساب الإدارة فقط. من فضلك اختر إحدى البوابات الأربع للمتابعة.');
+      setAuthError(
+        controlRoomAccessMode === 'allowlist_only'
+          ? 'غرفة التحكم مقيّدة للحسابات المصرح لها فقط. تواصل مع مدير الأمن لإضافة بريدك أو اختر إحدى البوابات الأربع.'
+          : 'غرفة التحكم تتطلب تسجيل الدخول بأي بريد Google موثّق. من فضلك اختر غرفة التحكم وسجّل بـ Google.',
+      );
     }
-  }, [authReady, accessChecked, user, isAuthorized, gateSession, canAccessControlRoom]);
+  }, [authReady, accessChecked, user, isAuthorized, gateSession, canAccessControlRoom, controlRoomAccessMode]);
 
   // Determine Active Operator label (prefers the Name + Gate entered at login)
   const activeOperator: ActiveOperator = useMemo(() => {
@@ -1172,34 +1191,86 @@ export default function App() {
           result.user.emailVerified &&
           BOOTSTRAPPED_ADMIN_EMAILS.some((e) => e.toLowerCase() === signedEmail);
 
-        let hasAdminAccess = isBootstrapped || (result.user.emailVerified && signedEmail === CONTROL_ROOM_EMAIL.toLowerCase());
-        if (!hasAdminAccess && result.user.emailVerified) {
+        let isBlocked = false;
+        let hasCrAccess = isBootstrapped || (result.user.emailVerified && signedEmail === CONTROL_ROOM_EMAIL.toLowerCase());
+        let liveMode: CampusSettings['controlRoomAccessMode'] = controlRoomAccessMode;
+        if (!hasCrAccess && result.user.emailVerified) {
           try {
-            const accessId = emailToAccessId(signedEmail);
-            const [adminSnap, memberSnap, crSnap] = await Promise.all([
-              getDoc(doc(db, 'admins', result.user.uid)),
-              getDoc(doc(db, 'members', result.user.uid)),
-              accessId ? getDoc(doc(db, 'control_room_access', accessId)) : Promise.resolve(null),
-            ]);
-            const memData = memberSnap.exists() ? (memberSnap.data() as MemberDoc) : null;
-            const crData = crSnap && crSnap.exists() ? (crSnap.data() as ControlRoomAccessDoc) : null;
-            const validCr = Boolean(
-              crData && crData.active && crData.email.toLowerCase() === signedEmail,
-            );
-            hasAdminAccess =
-              adminSnap.exists() ||
-              validCr ||
-              Boolean(memData && memData.active && memData.role === 'admin');
+            const settingsSnap = await getDoc(doc(db, 'settings', 'campus'));
+            if (settingsSnap.exists()) {
+              const sData = settingsSnap.data() as Partial<CampusSettings>;
+              if (sData.controlRoomAccessMode === 'allowlist_only' || sData.controlRoomAccessMode === 'any_google') {
+                liveMode = sData.controlRoomAccessMode;
+              }
+            }
           } catch {
-            hasAdminAccess = false;
+            // fallback to current state mode
+          }
+
+          if (liveMode === 'allowlist_only') {
+            try {
+              const adminSnap = await getDoc(doc(db, 'admins', result.user.uid));
+              if (adminSnap.exists()) {
+                hasCrAccess = true;
+              }
+            } catch {
+              // ignore
+            }
+            if (!hasCrAccess) {
+              try {
+                const memberSnap = await getDoc(doc(db, 'members', result.user.uid));
+                const memData = memberSnap.exists() ? (memberSnap.data() as MemberDoc) : null;
+                if (memData && memData.active === false) {
+                  isBlocked = true;
+                } else if (memData && memData.active && memData.role === 'supervisor') {
+                  hasCrAccess = true;
+                }
+              } catch {
+                // ignore
+              }
+            }
+            if (!hasCrAccess && !isBlocked && signedEmail) {
+              try {
+                const accessSnap = await getDoc(
+                  doc(db, 'control_room_access', emailToAccessId(signedEmail)),
+                );
+                if (accessSnap.exists()) {
+                  const accessData = accessSnap.data() as ControlRoomAccessDoc;
+                  if (accessData.active) {
+                    hasCrAccess = true;
+                  } else {
+                    isBlocked = true;
+                  }
+                }
+              } catch {
+                // ignore
+              }
+            }
+          } else {
+            try {
+              const memberSnap = await getDoc(doc(db, 'members', result.user.uid));
+              const memData = memberSnap.exists() ? (memberSnap.data() as MemberDoc) : null;
+              if (memData && memData.active === false) {
+                isBlocked = true;
+              } else {
+                hasCrAccess = true;
+              }
+            } catch {
+              // Allow verified Google account to enter Control Room unless explicitly blocked
+              hasCrAccess = true;
+            }
           }
         }
 
-        if (hasAdminAccess) {
+        if (isBlocked) {
+          setAuthError('تم إيقاف هذا الحساب من قِبل مدير الأمن. تواصل معه لإعادة التفعيل.');
+        } else if (hasCrAccess && result.user.emailVerified) {
           applyGateSession(cleanName, 'control_room');
           pushToast('success', `مرحباً ${cleanName} — تم فتح غرفة التحكم`);
+        } else if (liveMode === 'allowlist_only') {
+          setAuthError('غرفة التحكم مقيّدة للحسابات المصرح لها فقط. تواصل مع مدير الأمن لإضافة بريدك.');
         } else {
-          setAuthError('هذا الحساب ليس لديه صلاحية غرفة التحكم. اختر إحدى البوابات الأربع أو سجّل بحساب الإدارة.');
+          setAuthError('يرجى تسجيل الدخول بحساب Google ببريد إلكتروني موثّق لدخول غرفة التحكم.');
         }
       } catch (err) {
         const code = (err as { code?: string })?.code || '';
@@ -3636,6 +3707,10 @@ export default function App() {
         emergencyPhone: clampStr(next.emergencyPhone, 24),
         gates: next.gates.slice(0, VALIDATION.maxGates),
         shifts: next.shifts.slice(0, VALIDATION.maxShifts),
+        controlRoomAccessMode: next.controlRoomAccessMode ?? settings.controlRoomAccessMode ?? 'any_google',
+        controlRoomCanEditTime: next.controlRoomCanEditTime ?? settings.controlRoomCanEditTime ?? true,
+        controlRoomCanBroadcast: next.controlRoomCanBroadcast ?? settings.controlRoomCanBroadcast ?? true,
+        controlRoomCanManageSos: next.controlRoomCanManageSos ?? settings.controlRoomCanManageSos ?? true,
         updatedByUid: uid,
         updatedAt: serverTimestamp(),
       });
@@ -3643,6 +3718,49 @@ export default function App() {
     } catch (err) {
       pushToast('error', 'تعذر حفظ الإعدادات');
       handleFirestoreError(err, OperationType.WRITE, 'settings/campus');
+    }
+  };
+
+  const handleUpdateControlRoomPolicy = async (
+    patch: Partial<
+      Pick<
+        CampusSettings,
+        | 'controlRoomAccessMode'
+        | 'controlRoomCanEditTime'
+        | 'controlRoomCanBroadcast'
+        | 'controlRoomCanManageSos'
+      >
+    >,
+  ) => {
+    if (!uid || !isAdmin) return;
+    try {
+      if (hasCampusSettings) {
+        await updateDoc(doc(db, 'settings', 'campus'), {
+          ...patch,
+          updatedByUid: uid,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'settings', 'campus'), {
+          ...DEFAULT_SETTINGS,
+          ...settings,
+          ...patch,
+          orgId: ORG_ID,
+          schoolNameAr: clampStr(settings.schoolNameAr, VALIDATION.maxName),
+          schoolNameEn: clampStr(settings.schoolNameEn, VALIDATION.maxName),
+          workerOvertimeHours: clampInt(settings.workerOvertimeHours, 1, 24),
+          whatsappNumber: clampStr(settings.whatsappNumber, 24),
+          emergencyPhone: clampStr(settings.emergencyPhone, 24),
+          gates: settings.gates.slice(0, VALIDATION.maxGates),
+          shifts: settings.shifts.slice(0, VALIDATION.maxShifts),
+          updatedByUid: uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      pushToast('success', 'تم تحديث صلاحيات غرفة التحكم فوراً');
+    } catch (err) {
+      pushToast('error', 'تعذر تحديث صلاحيات غرفة التحكم');
+      handleFirestoreError(err, OperationType.UPDATE, 'settings/campus');
     }
   };
 
@@ -4259,6 +4377,7 @@ export default function App() {
           }
           signedInUser={user && isAuthorized ? user : null}
           canAccessControlRoom={canAccessControlRoom}
+          controlRoomAccessMode={controlRoomAccessMode}
           defaultName={gateSession?.name || memberProfile?.displayName || ''}
           defaultStation={
             gateSession?.stationId && (gateSession.stationId !== 'control_room' || canAccessControlRoom)
@@ -4788,7 +4907,7 @@ export default function App() {
           permits={permits}
           keys={keys}
           soundEnabled={soundEnabled}
-          canManageSos={isAdmin || isSupervisor || hasControlRoomGrant || isControlRoom}
+          canManageSos={canManageSosAlerts}
           onToggleSound={handleToggleAlertSound}
           onAcknowledgeSos={handleAcknowledgeSos}
           onResolveSos={handleResolveSos}
@@ -4800,7 +4919,7 @@ export default function App() {
       <GateInstructionsBanner
         instructions={gateInstructions}
         stationId={effectiveStationId}
-        canManage={isAdmin || isSupervisor || hasControlRoomGrant}
+        canManage={canBroadcastInstructions}
         onOpenManager={() => setInstructionsModalOpen(true)}
       />
 
@@ -5072,6 +5191,7 @@ export default function App() {
             controlRoomAccess={controlRoomList}
             teamProfiles={teamProfiles}
             onSaveSettings={handleSaveSettings}
+            onUpdateControlRoomPolicy={handleUpdateControlRoomPolicy}
             onSaveMember={handleSaveMember}
             onToggleMemberActive={handleToggleMemberActive}
             onDeleteMember={handleDeleteMember}

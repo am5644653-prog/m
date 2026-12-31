@@ -89,6 +89,7 @@ export interface MemberDoc {
 }
 
 export type ControlRoomAccessRole = 'control_room' | 'admin';
+export type ControlRoomAccessMode = 'any_google' | 'allowlist_only';
 
 export interface ControlRoomAccessDoc {
   id: string;
@@ -111,6 +112,10 @@ export interface CampusSettings {
   emergencyPhone: string;
   gates: string[];
   shifts: string[];
+  controlRoomAccessMode?: ControlRoomAccessMode;
+  controlRoomCanEditTime?: boolean;
+  controlRoomCanBroadcast?: boolean;
+  controlRoomCanManageSos?: boolean;
   updatedByUid: string;
   updatedAt?: Timestamp | null;
 }
@@ -502,6 +507,10 @@ export const DEFAULT_SETTINGS: Omit<CampusSettings, 'updatedByUid' | 'updatedAt'
   emergencyPhone: '',
   gates: ['البوابة الرئيسية', 'بوابة 1 (المشاة)', 'بوابة 2 (السيارات)', 'بوابة الباصات'],
   shifts: ['الوردية الصباحية (07:00 - 15:00)', 'الوردية المسائية (15:00 - 23:00)', 'الوردية الليلية (23:00 - 07:00)'],
+  controlRoomAccessMode: 'any_google',
+  controlRoomCanEditTime: true,
+  controlRoomCanBroadcast: true,
+  controlRoomCanManageSos: true,
 };
 
 export const ROLE_TYPE_LABELS: Record<AttendanceRoleType, string> = {

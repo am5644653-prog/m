@@ -79,6 +79,21 @@ service cloud.firestore {
         );
     }
 
+    function isControlRoomAllowlistOnly() {
+      return exists(/databases/$(database)/documents/settings/campus)
+        && get(/databases/$(database)/documents/settings/campus).data.get('controlRoomAccessMode', 'any_google') == 'allowlist_only';
+    }
+
+    function canControlRoomBroadcast() {
+      return !exists(/databases/$(database)/documents/settings/campus)
+        || get(/databases/$(database)/documents/settings/campus).data.get('controlRoomCanBroadcast', true) == true;
+    }
+
+    function canControlRoomManageSos() {
+      return !exists(/databases/$(database)/documents/settings/campus)
+        || get(/databases/$(database)/documents/settings/campus).data.get('controlRoomCanManageSos', true) == true;
+    }
+
     function isSupervisor() {
       return (
         isSignedIn()
@@ -89,6 +104,14 @@ service cloud.firestore {
       || (
         hasControlRoomEmail()
         && get(/databases/$(database)/documents/control_room_access/$(emailToAccessId(request.auth.token.email))).data.role == 'control_room'
+      )
+      || (
+        !isControlRoomAllowlistOnly()
+        && isSignedIn()
+        && (
+          !exists(/databases/$(database)/documents/members/$(request.auth.uid))
+          || get(/databases/$(database)/documents/members/$(request.auth.uid)).data.active == true
+        )
       );
     }
 
@@ -161,6 +184,10 @@ service cloud.firestore {
         && isValidString(data.emergencyPhone, 0, 24)
         && data.gates is list && data.gates.size() >= 1 && data.gates.size() <= 10 && data.gates[0] is string
         && data.shifts is list && data.shifts.size() >= 1 && data.shifts.size() <= 6 && data.shifts[0] is string
+        && (!('controlRoomAccessMode' in data) || data.controlRoomAccessMode in ['any_google', 'allowlist_only'])
+        && (!('controlRoomCanEditTime' in data) || data.controlRoomCanEditTime is bool)
+        && (!('controlRoomCanBroadcast' in data) || data.controlRoomCanBroadcast is bool)
+        && (!('controlRoomCanManageSos' in data) || data.controlRoomCanManageSos is bool)
         && isValidId(data.updatedByUid)
         && data.updatedAt is timestamp;
     }
@@ -564,7 +591,7 @@ service cloud.firestore {
       allow create: if isAdmin()
         && settingId == 'campus'
         && incoming().keys().hasAll(['orgId', 'schoolNameAr', 'schoolNameEn', 'lateThreshold', 'workerOvertimeHours', 'whatsappNumber', 'emergencyPhone', 'gates', 'shifts', 'updatedByUid', 'updatedAt'])
-        && incoming().keys().hasOnly(['orgId', 'schoolNameAr', 'schoolNameEn', 'lateThreshold', 'workerOvertimeHours', 'whatsappNumber', 'emergencyPhone', 'gates', 'shifts', 'updatedByUid', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'schoolNameAr', 'schoolNameEn', 'lateThreshold', 'workerOvertimeHours', 'whatsappNumber', 'emergencyPhone', 'gates', 'shifts', 'controlRoomAccessMode', 'controlRoomCanEditTime', 'controlRoomCanBroadcast', 'controlRoomCanManageSos', 'updatedByUid', 'updatedAt'])
         && isValidCampusSettings(incoming())
         && incoming().updatedByUid == request.auth.uid
         && incoming().updatedAt == request.time;
@@ -574,7 +601,7 @@ service cloud.firestore {
         && incoming().orgId == existing().orgId
         && incoming().updatedByUid == request.auth.uid
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['schoolNameAr', 'schoolNameEn', 'lateThreshold', 'workerOvertimeHours', 'whatsappNumber', 'emergencyPhone', 'gates', 'shifts', 'updatedByUid', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['schoolNameAr', 'schoolNameEn', 'lateThreshold', 'workerOvertimeHours', 'whatsappNumber', 'emergencyPhone', 'gates', 'shifts', 'controlRoomAccessMode', 'controlRoomCanEditTime', 'controlRoomCanBroadcast', 'controlRoomCanManageSos', 'updatedByUid', 'updatedAt']);
       allow delete: if false;
     }
 
@@ -1183,7 +1210,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (
-            (isAdmin() || isSupervisor())
+            (isAdmin() || (isSupervisor() && canControlRoomManageSos()))
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acknowledgedBy', 'resolvedBy', 'resolvedTime', 'updatedAt'])
           )
           || (
@@ -1218,7 +1245,7 @@ service cloud.firestore {
     match /gate_instructions/{instructionId} {
       allow get: if isAuthorizedMember() && isValidId(instructionId);
       allow list: if isAuthorizedMember() && resource.data.orgId == 'schutz-alex';
-      allow create: if (isAdmin() || isSupervisor())
+      allow create: if (isAdmin() || (isSupervisor() && canControlRoomBroadcast()))
         && isValidId(instructionId)
         && incoming().keys().hasAll(['orgId', 'title', 'message', 'priority', 'targetGate', 'active', 'pinned', 'dateKey', 'timeStr', 'authorName', 'createdByUid', 'createdAt', 'updatedAt'])
         && incoming().keys().hasOnly(['orgId', 'title', 'message', 'priority', 'targetGate', 'active', 'pinned', 'dateKey', 'timeStr', 'authorName', 'createdByUid', 'createdAt', 'updatedAt'])
@@ -1226,7 +1253,7 @@ service cloud.firestore {
         && incoming().createdByUid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if (isAdmin() || isSupervisor())
+      allow update: if (isAdmin() || (isSupervisor() && canControlRoomBroadcast()))
         && isValidId(instructionId)
         && isValidGateInstruction(incoming())
         && incoming().orgId == existing().orgId

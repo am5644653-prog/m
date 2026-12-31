@@ -17,7 +17,7 @@ import {
   Users,
 } from 'lucide-react';
 import firebaseConfig from '../../firebase-applet-config.json';
-import type { StationId } from '../types';
+import type { ControlRoomAccessMode, StationId } from '../types';
 import { LanguageToggle, useLang } from '../lib/i18n';
 import { AnimatedSchutzLogo } from './AnimatedSchutzLogo';
 import { AppDownloadPanel } from './AppDownloadPanel';
@@ -83,6 +83,7 @@ interface LoginScreenProps {
   pendingUser: User | null;
   signedInUser: User | null;
   canAccessControlRoom: boolean;
+  controlRoomAccessMode?: ControlRoomAccessMode;
   defaultName?: string;
   defaultStation?: StationId;
   suggestedNames?: string[];
@@ -98,6 +99,7 @@ export function LoginScreen({
   pendingUser,
   signedInUser,
   canAccessControlRoom,
+  controlRoomAccessMode = 'any_google',
   defaultName = '',
   defaultStation = 'main_gate',
   suggestedNames = [],
@@ -382,8 +384,10 @@ export function LoginScreen({
                     <span className="block text-xs font-black text-white">
                       {tr('غرفة التحكم', 'Control Room')}
                       {!canAccessControlRoom && (
-                        <span className={`${isEn ? 'ml-1.5' : 'mr-1.5'} text-[10px] font-semibold text-amber-300`}>
-                          {tr('(للإدارة فقط)', '(Admins only)')}
+                        <span className={`${isEn ? 'ml-1.5' : 'mr-1.5'} text-[10px] font-semibold text-teal-300`}>
+                          {controlRoomAccessMode === 'allowlist_only'
+                            ? tr('(للحسابات المصرح لها)', '(Authorized only)')
+                            : tr('(بأي بريد Google)', '(Any Google email)')}
                         </span>
                       )}
                     </span>
@@ -439,7 +443,7 @@ export function LoginScreen({
                 {signingIn
                   ? tr('جاري فتح البوابة...', 'Opening gate...')
                   : selectedStation === 'control_room' && !canAccessControlRoom
-                    ? tr('دخول الإدارة (Google)', 'Admin Sign-In (Google)')
+                    ? tr('دخول غرفة التحكم (Google)', 'Enter Control Room (Google)')
                     : tr('دخول إلى البوابة مباشرة', 'Open Gate Directly')}
               </span>
             </button>

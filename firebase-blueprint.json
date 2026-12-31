@@ -46,6 +46,10 @@
         "emergencyPhone": { "type": "string", "maxLength": 24 },
         "gates": { "type": "array", "description": "Up to 10 campus gates" },
         "shifts": { "type": "array", "description": "Up to 6 shift labels" },
+        "controlRoomAccessMode": { "type": "string", "enum": ["any_google", "allowlist_only"] },
+        "controlRoomCanEditTime": { "type": "boolean" },
+        "controlRoomCanBroadcast": { "type": "boolean" },
+        "controlRoomCanManageSos": { "type": "boolean" },
         "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

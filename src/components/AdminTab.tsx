@@ -5,6 +5,7 @@ import {
   VALIDATION,
   type CampusSettings,
   type ControlRoomAccessDoc,
+  type ControlRoomAccessMode,
   type ControlRoomAccessRole,
   type MemberDoc,
   type MemberRole,
@@ -18,6 +19,17 @@ interface AdminTabProps {
   controlRoomAccess: ControlRoomAccessDoc[];
   teamProfiles: TeamProfile[];
   onSaveSettings: (next: Omit<CampusSettings, 'updatedByUid' | 'updatedAt'>) => Promise<void>;
+  onUpdateControlRoomPolicy?: (
+    patch: Partial<
+      Pick<
+        CampusSettings,
+        | 'controlRoomAccessMode'
+        | 'controlRoomCanEditTime'
+        | 'controlRoomCanBroadcast'
+        | 'controlRoomCanManageSos'
+      >
+    >,
+  ) => Promise<void>;
   onSaveMember: (member: {
     uid: string;
     email: string;
@@ -65,6 +77,7 @@ export function AdminTab({
   controlRoomAccess,
   teamProfiles,
   onSaveSettings,
+  onUpdateControlRoomPolicy,
   onSaveMember,
   onToggleMemberActive,
   onDeleteMember,
@@ -106,6 +119,32 @@ export function AdminTab({
   const [crName, setCrName] = useState('');
   const [crRole, setCrRole] = useState<ControlRoomAccessRole>('control_room');
   const [savingCr, setSavingCr] = useState(false);
+  const [savingPolicy, setSavingPolicy] = useState(false);
+
+  const accessMode: ControlRoomAccessMode = settings.controlRoomAccessMode ?? 'any_google';
+  const canEditTimePerm = settings.controlRoomCanEditTime ?? true;
+  const canBroadcastPerm = settings.controlRoomCanBroadcast ?? true;
+  const canManageSosPerm = settings.controlRoomCanManageSos ?? true;
+
+  const handlePolicyPatch = async (
+    patch: Partial<
+      Pick<
+        CampusSettings,
+        | 'controlRoomAccessMode'
+        | 'controlRoomCanEditTime'
+        | 'controlRoomCanBroadcast'
+        | 'controlRoomCanManageSos'
+      >
+    >,
+  ) => {
+    if (!onUpdateControlRoomPolicy || savingPolicy) return;
+    setSavingPolicy(true);
+    try {
+      await onUpdateControlRoomPolicy(patch);
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
 
   // Add Authorized Google Member Form
   const [mUid, setMUid] = useState('');
@@ -667,11 +706,176 @@ export function AdminTab({
         <div className="p-5 border-b border-slate-800/80 flex items-center gap-2.5 text-teal-300">
           <Radio className="w-5 h-5" />
           <div>
-            <h2 className="text-base font-extrabold text-white">المصرح لهم بدخول غرفة التحكم (بالإيميل فقط)</h2>
+            <h2 className="text-base font-extrabold text-white">وضع الدخول وصلاحيات غرفة التحكم</h2>
             <p className="text-xs text-slate-400">
-              أضف بريد Google لأي شخص تسمح له بدخول غرفة التحكم مباشرة دون الحاجة لرقم UID
+              تحكم فوراً في من يمكنه دخول غرفة التحكم وصلاحيات المشغّلين داخلها — يُحفظ التغيير مباشرة
             </p>
           </div>
+        </div>
+
+        {/* Live Access Mode & Operator Permissions */}
+        <div className="p-4 border-b border-slate-800/80 bg-slate-950/35 space-y-4">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-slate-200">وضع الدخول لغرفة التحكم</span>
+              {savingPolicy && (
+                <span className="text-[11px] font-bold text-teal-300 animate-pulse">جاري الحفظ...</span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={savingPolicy || !onUpdateControlRoomPolicy}
+                onClick={() => handlePolicyPatch({ controlRoomAccessMode: 'any_google' })}
+                className={`p-3 rounded-xl border text-right transition cursor-pointer disabled:opacity-60 flex items-start gap-2.5 ${
+                  accessMode === 'any_google'
+                    ? 'border-teal-400 bg-teal-500/15 ring-1 ring-teal-400/40'
+                    : 'border-slate-800 bg-slate-950/60 hover:border-slate-600'
+                }`}
+              >
+                <span
+                  className={`mt-0.5 w-4 h-4 rounded-full flex items-center justify-center shrink-0 border ${
+                    accessMode === 'any_google'
+                      ? 'bg-teal-400 border-teal-400 text-slate-950'
+                      : 'border-slate-600 text-transparent'
+                  }`}
+                >
+                  <Check className="w-3 h-3 stroke-[3]" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-extrabold text-white">مفتوح — أي بريد Google موثّق</span>
+                  <span className="block text-[11px] text-slate-400 mt-0.5">
+                    يسمح لأي حساب Google موثّق (غير موقوف) بدخول غرفة التحكم
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={savingPolicy || !onUpdateControlRoomPolicy}
+                onClick={() => handlePolicyPatch({ controlRoomAccessMode: 'allowlist_only' })}
+                className={`p-3 rounded-xl border text-right transition cursor-pointer disabled:opacity-60 flex items-start gap-2.5 ${
+                  accessMode === 'allowlist_only'
+                    ? 'border-amber-400 bg-amber-500/15 ring-1 ring-amber-400/40'
+                    : 'border-slate-800 bg-slate-950/60 hover:border-slate-600'
+                }`}
+              >
+                <span
+                  className={`mt-0.5 w-4 h-4 rounded-full flex items-center justify-center shrink-0 border ${
+                    accessMode === 'allowlist_only'
+                      ? 'bg-amber-400 border-amber-400 text-slate-950'
+                      : 'border-slate-600 text-transparent'
+                  }`}
+                >
+                  <Check className="w-3 h-3 stroke-[3]" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-extrabold text-white">مقيّد — القائمة المضافة أدناه فقط</span>
+                  <span className="block text-[11px] text-slate-400 mt-0.5">
+                    يمنع دخول أي بريد غير مضاف في جدول المصرح لهم أو المدراء
+                  </span>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2 pt-3 border-t border-slate-800/70">
+            <span className="block text-xs font-extrabold text-slate-200">
+              صلاحيات مشغّلي غرفة التحكم (غير المدراء)
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <button
+                type="button"
+                disabled={savingPolicy || !onUpdateControlRoomPolicy}
+                onClick={() => handlePolicyPatch({ controlRoomCanEditTime: !canEditTimePerm })}
+                className={`p-3 rounded-xl border text-right transition cursor-pointer disabled:opacity-60 flex items-start gap-2.5 ${
+                  canEditTimePerm
+                    ? 'border-emerald-500/50 bg-emerald-500/10'
+                    : 'border-slate-800 bg-slate-950/60 hover:border-slate-600'
+                }`}
+              >
+                <span
+                  className={`mt-0.5 w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
+                    canEditTimePerm
+                      ? 'bg-emerald-400 border-emerald-400 text-slate-950'
+                      : 'border-slate-600 text-transparent'
+                  }`}
+                >
+                  <Check className="w-3 h-3 stroke-[3]" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-bold text-white">تعديل الأوقات يدوياً</span>
+                  <span className="block text-[10px] text-slate-400 mt-0.5">
+                    {canEditTimePerm ? 'مسموح حالياً' : 'موقوف حالياً'}
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={savingPolicy || !onUpdateControlRoomPolicy}
+                onClick={() => handlePolicyPatch({ controlRoomCanBroadcast: !canBroadcastPerm })}
+                className={`p-3 rounded-xl border text-right transition cursor-pointer disabled:opacity-60 flex items-start gap-2.5 ${
+                  canBroadcastPerm
+                    ? 'border-emerald-500/50 bg-emerald-500/10'
+                    : 'border-slate-800 bg-slate-950/60 hover:border-slate-600'
+                }`}
+              >
+                <span
+                  className={`mt-0.5 w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
+                    canBroadcastPerm
+                      ? 'bg-emerald-400 border-emerald-400 text-slate-950'
+                      : 'border-slate-600 text-transparent'
+                  }`}
+                >
+                  <Check className="w-3 h-3 stroke-[3]" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-bold text-white">نشر التعليمات الفورية للبوابات</span>
+                  <span className="block text-[10px] text-slate-400 mt-0.5">
+                    {canBroadcastPerm ? 'مسموح حالياً' : 'موقوف حالياً'}
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={savingPolicy || !onUpdateControlRoomPolicy}
+                onClick={() => handlePolicyPatch({ controlRoomCanManageSos: !canManageSosPerm })}
+                className={`p-3 rounded-xl border text-right transition cursor-pointer disabled:opacity-60 flex items-start gap-2.5 ${
+                  canManageSosPerm
+                    ? 'border-emerald-500/50 bg-emerald-500/10'
+                    : 'border-slate-800 bg-slate-950/60 hover:border-slate-600'
+                }`}
+              >
+                <span
+                  className={`mt-0.5 w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
+                    canManageSosPerm
+                      ? 'bg-emerald-400 border-emerald-400 text-slate-950'
+                      : 'border-slate-600 text-transparent'
+                  }`}
+                >
+                  <Check className="w-3 h-3 stroke-[3]" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-bold text-white">استلام وإنهاء إنذارات الطوارئ SOS</span>
+                  <span className="block text-[10px] text-slate-400 mt-0.5">
+                    {canManageSosPerm ? 'مسموح حالياً' : 'موقوف حالياً'}
+                  </span>
+                </span>
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-400">
+              حسابات <span className="text-teal-300 font-bold">مدير أمن كامل (Admin)</span> تحتفظ دائماً بكل الصلاحيات بما فيها الإعدادات والحذف وإدارة الحسابات.
+            </p>
+          </div>
+        </div>
+
+        <div className="px-5 py-3 border-b border-slate-800/80 bg-slate-950/20">
+          <h3 className="text-xs font-extrabold text-white">القائمة المضافة لغرفة التحكم (بالإيميل فقط)</h3>
+          <p className="text-[11px] text-slate-400">
+            أضف بريد Google لأي شخص لمنحه دخولاً دائماً عند تفعيل الوضع المقيّد أو ترقيته إلى مدير أمن كامل
+          </p>
         </div>
 
         <form
