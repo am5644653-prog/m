@@ -27,6 +27,7 @@ import {
   CarFront,
   Clock,
   FileSpreadsheet,
+  Flame,
   GraduationCap,
   HardHat,
   History,
@@ -36,6 +37,7 @@ import {
   LayoutDashboard,
   LogOut,
   MonitorDown,
+  PartyPopper,
   Printer,
   Radio,
   Search,
@@ -61,6 +63,7 @@ import {
 } from './lib/firebase';
 import {
   formatAttendanceRow,
+  formatFireAlarmRow,
   formatGateCustodyRow,
   formatGateHandoverRow,
   formatIncidentRow,
@@ -73,12 +76,20 @@ import {
   formatResidentLogRow,
   formatResidentRow,
   formatRosterRow,
+  formatSchoolEventRow,
+  formatSecurityShiftRow,
   getAttendanceTabKey,
   getRosterTabKey,
   getSavedSpreadsheetUrl,
   syncAllToGoogleSheets,
   upsertSheetRowIfConnected,
 } from './lib/googleSheets';
+import { SCHOOL_SUPPLIERS } from './lib/defaultSuppliers';
+import {
+  DEFAULT_EVENT_IDS,
+  getUpcomingReminders,
+  mergeSchoolEvents,
+} from './lib/defaultEvents';
 import { initializeCampusDefaults } from './lib/seedData';
 import { computeLateMinutes, getCairoParts } from './lib/time';
 import {
@@ -103,8 +114,14 @@ import {
   type AttendanceRecord,
   type AttendanceRoleType,
   type CampusSettings,
+  EVENT_STATUS_LABELS,
+  FIRE_ALARM_STATUS_LABELS,
   type ControlRoomAccessDoc,
   type ControlRoomAccessRole,
+  type FireAlarmRecord,
+  type FireAlarmStatus,
+  type SchoolEvent,
+  type SchoolEventStatus,
   type GateCondition,
   type GateCustody,
   type GateCustodyType,
@@ -150,6 +167,9 @@ import { PermitsGatesTab } from './components/PermitsGatesTab';
 import { VehiclesTab } from './components/VehiclesTab';
 import { ResidentsTab, type ResidentFormPayload } from './components/ResidentsTab';
 import { StudentsTab } from './components/StudentsTab';
+import { FireAlarmsTab, type FireAlarmPayload } from './components/FireAlarmsTab';
+import { EventsTab, type SchoolEventPayload } from './components/EventsTab';
+import { UpcomingEventsBanner } from './components/UpcomingEventsBanner';
 import type { ResidentMovementFormPayload } from './components/ResidentMovementView';
 import { KeysPatrolsTab } from './components/KeysPatrolsTab';
 import { GateHandoverTab } from './components/GateHandoverTab';
@@ -266,6 +286,20 @@ export default function App() {
     return 'control_room';
   });
   const [lastTabByGroup, setLastTabByGroup] = useState<Record<string, AppTab>>({});
+  const [workersHandoverFocus, setWorkersHandoverFocus] = useState<'keys_only' | 'handover_only'>('keys_only');
+  const [localCompanyNames, setLocalCompanyNames] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem('schutz_company_security_names');
+      if (!raw) return {};
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, string>;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return {};
+  });
   const [cairoNow, setCairoNow] = useState(() => getCairoParts());
 
   // Firestore Collections State
@@ -294,6 +328,8 @@ export default function App() {
   const [controlRoomList, setControlRoomList] = useState<ControlRoomAccessDoc[]>([]);
   const [sosAlerts, setSosAlerts] = useState<SosAlert[]>([]);
   const [gateInstructions, setGateInstructions] = useState<GateInstruction[]>([]);
+  const [fireAlarms, setFireAlarms] = useState<FireAlarmRecord[]>([]);
+  const [schoolEventOverrides, setSchoolEventOverrides] = useState<SchoolEvent[]>([]);
   const [instructionsModalOpen, setInstructionsModalOpen] = useState(false);
   const [sosModalOpen, setSosModalOpen] = useState(false);
   const [sendingSos, setSendingSos] = useState(false);
@@ -308,6 +344,8 @@ export default function App() {
   const seenIncIdsRef = useRef<Set<string>>(new Set());
   const instInitRef = useRef(false);
   const seenInstIdsRef = useRef<Set<string>>(new Set());
+  const fireInitRef = useRef(false);
+  const seenFireIdsRef = useRef<Set<string>>(new Set());
   const isControlRoomViewRef = useRef(false);
   const effectiveStationRef = useRef<StationId>('main_gate');
 
@@ -722,6 +760,45 @@ export default function App() {
           setGateInstructions(rows);
         },
         (err) => handleFirestoreError(err, OperationType.LIST, 'gate_instructions'),
+      ),
+    );
+
+    // Real-time Fire Alarm Log (Loops 1-4)
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'fire_alarms'), where('orgId', '==', ORG_ID), limit(200)),
+        (snap) => {
+          const rows = snap.docs
+            .map((d) => ({ ...(d.data() as Omit<FireAlarmRecord, 'id'>), id: d.id }))
+            .sort((a, b) => `${b.dateKey} ${b.timeStr}`.localeCompare(`${a.dateKey} ${a.timeStr}`));
+          if (fireInitRef.current) {
+            const newActive = rows.filter(
+              (a) => a.status === 'active' && !seenFireIdsRef.current.has(a.id),
+            );
+            if (newActive.length > 0 && isControlRoomViewRef.current) {
+              playSosAlertSound();
+            }
+          }
+          fireInitRef.current = true;
+          seenFireIdsRef.current = new Set(rows.map((a) => a.id));
+          setFireAlarms(rows);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'fire_alarms'),
+      ),
+    );
+
+    // Real-time School Events & Parties Overrides/Custom Entries
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'school_events'), where('orgId', '==', ORG_ID), limit(200)),
+        (snap) => {
+          const rows = snap.docs.map((d) => ({
+            ...(d.data() as Omit<SchoolEvent, 'id'>),
+            id: d.id,
+          }));
+          setSchoolEventOverrides(rows);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'school_events'),
       ),
     );
 
@@ -2589,6 +2666,80 @@ export default function App() {
   };
 
   // Security Company & Police Service Duty Shifts CRUD
+  const effectiveCompanySecurityNames = useMemo(
+    () => ({
+      ...(settings.companySecurityNames || {}),
+      ...localCompanyNames,
+    }),
+    [settings.companySecurityNames, localCompanyNames],
+  );
+
+  const handleRenameCompanyMember = async (username: string, newName: string) => {
+    const clean = clampStr(newName, VALIDATION.maxName);
+    if (clean.length < 2) {
+      pushToast('error', 'الرجاء إدخال اسم صحيح (حرفين على الأقل)');
+      return;
+    }
+    if (isAdmin && uid) {
+      const nextMap: Record<string, string> = {
+        ...(settings.companySecurityNames || {}),
+        [username]: clean,
+      };
+      try {
+        if (hasCampusSettings) {
+          await updateDoc(doc(db, 'settings', 'campus'), {
+            companySecurityNames: nextMap,
+            updatedByUid: uid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(doc(db, 'settings', 'campus'), {
+            ...DEFAULT_SETTINGS,
+            ...settings,
+            companySecurityNames: nextMap,
+            orgId: ORG_ID,
+            schoolNameAr: clampStr(settings.schoolNameAr, VALIDATION.maxName),
+            schoolNameEn: clampStr(settings.schoolNameEn, VALIDATION.maxName),
+            workerOvertimeHours: clampInt(settings.workerOvertimeHours, 1, 24),
+            whatsappNumber: clampStr(settings.whatsappNumber, 24),
+            emergencyPhone: clampStr(settings.emergencyPhone, 24),
+            gates: settings.gates.slice(0, VALIDATION.maxGates),
+            shifts: settings.shifts.slice(0, VALIDATION.maxShifts),
+            updatedByUid: uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        setLocalCompanyNames((prev) => {
+          if (!(username in prev)) return prev;
+          const next = { ...prev };
+          delete next[username];
+          try {
+            localStorage.setItem('schutz_company_security_names', JSON.stringify(next));
+          } catch {
+            // ignore storage errors
+          }
+          return next;
+        });
+        pushToast('success', 'تم تحديث الاسم وحفظه');
+      } catch (err) {
+        pushToast('error', 'تعذر حفظ الاسم الجديد');
+        handleFirestoreError(err, OperationType.WRITE, 'settings/campus');
+      }
+      return;
+    }
+
+    setLocalCompanyNames((prev) => {
+      const next = { ...prev, [username]: clean };
+      try {
+        localStorage.setItem('schutz_company_security_names', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+    pushToast('success', 'تم تعديل الاسم على هذا الجهاز');
+  };
+
   const handleAddSecurityShift = async (payload: SecurityShiftPayload) => {
     if (!uid) return;
     const id = createSafeId('ssh');
@@ -2596,37 +2747,85 @@ export default function App() {
       ? payload.dateKey
       : cairoNow.dateKey;
     const monthKey = cleanDate.slice(0, 7);
-    const cleanStatus =
+    const cleanStatus: SecurityShift['status'] =
       payload.status === 'completed' && payload.endTime.length === 5
         ? 'completed'
         : 'on_duty';
+    const cleanName = clampStr(payload.personName, VALIDATION.maxName);
+    const cleanPost = clampStr(
+      payload.postOrGate.trim() ||
+        (payload.unit === 'police_service'
+          ? 'نقطة الشرطة'
+          : settings.gates[0] || 'البوابة الرئيسية'),
+      VALIDATION.maxGate,
+    );
+    const cleanShift = clampStr(payload.shiftLabel, VALIDATION.maxShift);
+    const cleanEndDate = cleanStatus === 'completed' ? payload.endDateKey : '';
+    const cleanEndTime = cleanStatus === 'completed' ? payload.endTime : '';
+    const cleanMins =
+      cleanStatus === 'completed' ? clampInt(payload.durationMinutes, 0, 2880) : 0;
+    const cleanNotes = clampStr(payload.notes, VALIDATION.maxNotes);
     try {
       await setDoc(doc(db, 'security_shifts', id), {
         orgId: ORG_ID,
         unit: payload.unit,
-        personName: clampStr(payload.personName, VALIDATION.maxName),
-        postOrGate: clampStr(payload.postOrGate, VALIDATION.maxGate),
-        shiftLabel: clampStr(payload.shiftLabel, VALIDATION.maxShift),
+        personName: cleanName,
+        postOrGate: cleanPost,
+        shiftLabel: cleanShift,
         dateKey: cleanDate,
         monthKey,
         startTime: payload.startTime,
-        endDateKey: cleanStatus === 'completed' ? payload.endDateKey : '',
-        endTime: cleanStatus === 'completed' ? payload.endTime : '',
-        durationMinutes:
-          cleanStatus === 'completed' ? clampInt(payload.durationMinutes, 0, 2880) : 0,
+        endDateKey: cleanEndDate,
+        endTime: cleanEndTime,
+        durationMinutes: cleanMins,
         status: cleanStatus,
-        notes: clampStr(payload.notes, VALIDATION.maxNotes),
+        notes: cleanNotes,
         recordedByUid: uid,
         recordedByName: activeOperator.name,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      pushToast(
-        'success',
-        cleanStatus === 'completed'
-          ? `تم حفظ وقت خدمة ${payload.personName}`
-          : `تم بدء خدمة ${payload.personName}`,
+      const synced = await upsertSheetRowIfConnected(
+        'securityShifts',
+        formatSecurityShiftRow({
+          id,
+          orgId: ORG_ID,
+          unit: payload.unit,
+          personName: cleanName,
+          postOrGate: cleanPost,
+          shiftLabel: cleanShift,
+          dateKey: cleanDate,
+          monthKey,
+          startTime: payload.startTime,
+          endDateKey: cleanEndDate,
+          endTime: cleanEndTime,
+          durationMinutes: cleanMins,
+          status: cleanStatus,
+          notes: cleanNotes,
+          recordedByUid: uid,
+          recordedByName: activeOperator.name,
+        }),
       );
+      if (synced) {
+        pushToast(
+          'success',
+          cleanStatus === 'completed'
+            ? `تم حفظ وقت خدمة ${cleanName} + Google Sheets`
+            : `تم تسجيل ${cleanName} وحفظه في Google Sheets`,
+        );
+      } else if (payload.unit === 'police_service') {
+        pushToast(
+          'success',
+          `تم تسجيل خدمة الشرطة: ${cleanName} — اضغط «حفظ في Google Sheets» للربط مرة واحدة`,
+        );
+      } else {
+        pushToast(
+          'success',
+          cleanStatus === 'completed'
+            ? `تم حفظ وقت خدمة ${cleanName}`
+            : `تم بدء خدمة ${cleanName}`,
+        );
+      }
     } catch (err) {
       pushToast('error', 'تعذر حفظ وقت الخدمة');
       handleFirestoreError(err, OperationType.CREATE, `security_shifts/${id}`);
@@ -2643,15 +2842,28 @@ export default function App() {
     },
   ) => {
     if (!uid) return;
+    const cleanMins = clampInt(payload.durationMinutes, 0, 2880);
+    const cleanNotes = clampStr(payload.notes, VALIDATION.maxNotes);
     try {
       await updateDoc(doc(db, 'security_shifts', shift.id), {
         endDateKey: payload.endDateKey,
         endTime: payload.endTime,
-        durationMinutes: clampInt(payload.durationMinutes, 0, 2880),
+        durationMinutes: cleanMins,
         status: 'completed',
-        notes: clampStr(payload.notes, VALIDATION.maxNotes),
+        notes: cleanNotes,
         updatedAt: serverTimestamp(),
       });
+      void upsertSheetRowIfConnected(
+        'securityShifts',
+        formatSecurityShiftRow({
+          ...shift,
+          endDateKey: payload.endDateKey,
+          endTime: payload.endTime,
+          durationMinutes: cleanMins,
+          status: 'completed',
+          notes: cleanNotes,
+        }),
+      );
       pushToast('success', `تم إنهاء وحفظ خدمة ${shift.personName}`);
     } catch (err) {
       pushToast('error', 'تعذر إنهاء الخدمة');
@@ -2662,6 +2874,7 @@ export default function App() {
   const handleUpdateSecurityShift = async (
     shift: SecurityShift,
     payload: {
+      personName?: string;
       postOrGate: string;
       shiftLabel: string;
       startTime: string;
@@ -2674,19 +2887,46 @@ export default function App() {
   ) => {
     if (!uid) return;
     const isCompleted = payload.status === 'completed' && payload.endTime.length === 5;
+    const cleanName =
+      typeof payload.personName === 'string' && payload.personName.trim().length > 0
+        ? clampStr(payload.personName, VALIDATION.maxName)
+        : '';
+    const cleanPost = clampStr(payload.postOrGate, VALIDATION.maxGate);
+    const cleanShift = clampStr(payload.shiftLabel, VALIDATION.maxShift);
+    const cleanEndDate = isCompleted ? payload.endDateKey : '';
+    const cleanEndTime = isCompleted ? payload.endTime : '';
+    const cleanMins = isCompleted ? clampInt(payload.durationMinutes, 0, 2880) : 0;
+    const cleanStatus: SecurityShift['status'] = isCompleted ? 'completed' : 'on_duty';
+    const cleanNotes = clampStr(payload.notes, VALIDATION.maxNotes);
     try {
       await updateDoc(doc(db, 'security_shifts', shift.id), {
-        postOrGate: clampStr(payload.postOrGate, VALIDATION.maxGate),
-        shiftLabel: clampStr(payload.shiftLabel, VALIDATION.maxShift),
+        ...(cleanName ? { personName: cleanName } : {}),
+        postOrGate: cleanPost,
+        shiftLabel: cleanShift,
         startTime: payload.startTime,
-        endDateKey: isCompleted ? payload.endDateKey : '',
-        endTime: isCompleted ? payload.endTime : '',
-        durationMinutes: isCompleted ? clampInt(payload.durationMinutes, 0, 2880) : 0,
-        status: isCompleted ? 'completed' : 'on_duty',
-        notes: clampStr(payload.notes, VALIDATION.maxNotes),
+        endDateKey: cleanEndDate,
+        endTime: cleanEndTime,
+        durationMinutes: cleanMins,
+        status: cleanStatus,
+        notes: cleanNotes,
         updatedAt: serverTimestamp(),
       });
-      pushToast('success', `تم تحديث سجل خدمة ${shift.personName}`);
+      void upsertSheetRowIfConnected(
+        'securityShifts',
+        formatSecurityShiftRow({
+          ...shift,
+          personName: cleanName || shift.personName,
+          postOrGate: cleanPost,
+          shiftLabel: cleanShift,
+          startTime: payload.startTime,
+          endDateKey: cleanEndDate,
+          endTime: cleanEndTime,
+          durationMinutes: cleanMins,
+          status: cleanStatus,
+          notes: cleanNotes,
+        }),
+      );
+      pushToast('success', `تم تحديث سجل خدمة ${cleanName || shift.personName}`);
     } catch (err) {
       pushToast('error', 'تعذر تعديل سجل الخدمة');
       handleFirestoreError(err, OperationType.UPDATE, `security_shifts/${shift.id}`);
@@ -3778,6 +4018,7 @@ export default function App() {
         controlRoomCanEditTime: next.controlRoomCanEditTime ?? settings.controlRoomCanEditTime ?? true,
         controlRoomCanBroadcast: next.controlRoomCanBroadcast ?? settings.controlRoomCanBroadcast ?? true,
         controlRoomCanManageSos: next.controlRoomCanManageSos ?? settings.controlRoomCanManageSos ?? true,
+        companySecurityNames: next.companySecurityNames ?? settings.companySecurityNames ?? {},
         updatedByUid: uid,
         updatedAt: serverTimestamp(),
       });
@@ -4243,6 +4484,317 @@ export default function App() {
     });
   };
 
+  // =========================================================================
+  // Fire Alarm Log Handlers (Loops 1-4 Detectors & Call Points)
+  // =========================================================================
+  const handleCreateFireAlarm = async (payload: FireAlarmPayload) => {
+    if (!uid) return;
+    const id = createSafeId('fa');
+    const now = getCairoParts();
+    const recordedByName = clampStr(activeOperator.name || 'غرفة التحكم', 120) || 'غرفة التحكم';
+    const dateKey = payload.dateKey || now.dateKey;
+    const monthKey = dateKey.slice(0, 7);
+    const timeStr = payload.timeStr || now.timeStr;
+    const isResolved = payload.status !== 'active';
+    const resolvedBy = isResolved ? recordedByName : '';
+    const resolvedTime = isResolved ? now.timeStr : '';
+
+    const fields = {
+      orgId: ORG_ID,
+      loop: payload.loop,
+      detectorNo: clampStr(payload.detectorNo, 20),
+      zoneAr: clampStr(payload.zoneAr, 140),
+      zoneEn: clampStr(payload.zoneEn, 140),
+      floorAr: clampStr(payload.floorAr, 40),
+      placeAr: clampStr(payload.placeAr, 180),
+      placeEn: clampStr(payload.placeEn, 180),
+      placeNumber: clampStr(payload.placeNumber, 40),
+      isCallPoint: Boolean(payload.isCallPoint),
+      dateKey,
+      monthKey,
+      timeStr,
+      status: payload.status,
+      cause: payload.cause,
+      actionTaken: clampStr(payload.actionTaken, 500),
+      notes: clampStr(payload.notes, 400),
+      resolvedBy,
+      resolvedTime,
+      recordedByUid: uid,
+      recordedByName,
+    };
+
+    try {
+      await setDoc(doc(db, 'fire_alarms', id), {
+        ...fields,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      void upsertSheetRowIfConnected(
+        'fireAlarms',
+        formatFireAlarmRow({ id, ...fields }),
+      );
+      pushToast(
+        payload.status === 'active' ? 'warning' : 'success',
+        `تم تسجيل إنذار الحريق (LOOP ${fields.loop} — #${fields.detectorNo})`,
+      );
+    } catch (err) {
+      pushToast('error', 'تعذر تسجيل إنذار الحريق — تحقق من البيانات وحاول مرة أخرى');
+      handleFirestoreError(err, OperationType.CREATE, `fire_alarms/${id}`);
+    }
+  };
+
+  const handleUpdateFireAlarm = async (id: string, payload: FireAlarmPayload) => {
+    const existing = fireAlarms.find((r) => r.id === id);
+    if (!existing) return;
+    const now = getCairoParts();
+    const operatorLabel = clampStr(activeOperator.name || 'غرفة التحكم', 120) || 'غرفة التحكم';
+    const dateKey = payload.dateKey || existing.dateKey;
+    const monthKey = dateKey.slice(0, 7);
+    const timeStr = payload.timeStr || existing.timeStr;
+    const isResolved = payload.status !== 'active';
+    const resolvedBy = isResolved ? existing.resolvedBy || operatorLabel : '';
+    const resolvedTime = isResolved ? existing.resolvedTime || now.timeStr : '';
+
+    const patch = {
+      loop: payload.loop,
+      detectorNo: clampStr(payload.detectorNo, 20),
+      zoneAr: clampStr(payload.zoneAr, 140),
+      zoneEn: clampStr(payload.zoneEn, 140),
+      floorAr: clampStr(payload.floorAr, 40),
+      placeAr: clampStr(payload.placeAr, 180),
+      placeEn: clampStr(payload.placeEn, 180),
+      placeNumber: clampStr(payload.placeNumber, 40),
+      isCallPoint: Boolean(payload.isCallPoint),
+      dateKey,
+      monthKey,
+      timeStr,
+      status: payload.status,
+      cause: payload.cause,
+      actionTaken: clampStr(payload.actionTaken, 500),
+      notes: clampStr(payload.notes, 400),
+      resolvedBy,
+      resolvedTime,
+    };
+
+    try {
+      await updateDoc(doc(db, 'fire_alarms', id), {
+        ...patch,
+        updatedAt: serverTimestamp(),
+      });
+      void upsertSheetRowIfConnected(
+        'fireAlarms',
+        formatFireAlarmRow({ ...existing, ...patch }),
+      );
+      pushToast('success', 'تم تحديث سجل إنذار الحريق بنجاح');
+    } catch (err) {
+      pushToast('error', 'تعذر تحديث سجل إنذار الحريق');
+      handleFirestoreError(err, OperationType.UPDATE, `fire_alarms/${id}`);
+    }
+  };
+
+  const handleQuickFireAlarmStatus = async (
+    record: FireAlarmRecord,
+    nextStatus: FireAlarmStatus,
+  ) => {
+    const now = getCairoParts();
+    const operatorLabel = clampStr(activeOperator.name || 'غرفة التحكم', 120) || 'غرفة التحكم';
+    const patch = {
+      status: nextStatus,
+      cause: record.cause,
+      actionTaken: clampStr(record.actionTaken || '', 500),
+      notes: clampStr(record.notes || '', 400),
+      resolvedBy: nextStatus === 'active' ? '' : operatorLabel,
+      resolvedTime: nextStatus === 'active' ? '' : now.timeStr,
+    };
+    try {
+      await updateDoc(doc(db, 'fire_alarms', record.id), {
+        ...patch,
+        updatedAt: serverTimestamp(),
+      });
+      void upsertSheetRowIfConnected(
+        'fireAlarms',
+        formatFireAlarmRow({ ...record, ...patch }),
+      );
+      pushToast(
+        'success',
+        `تم تحديث حالة الإنذار (#${record.detectorNo}) إلى: ${FIRE_ALARM_STATUS_LABELS[nextStatus]}`,
+      );
+    } catch (err) {
+      pushToast('error', 'تعذر تحديث حالة الإنذار');
+      handleFirestoreError(err, OperationType.UPDATE, `fire_alarms/${record.id}`);
+    }
+  };
+
+  const handleDeleteFireAlarm = async (record: FireAlarmRecord) => {
+    setConfirmState({
+      open: true,
+      title: 'حذف سجل إنذار حريق',
+      message: `هل تريد حذف سجل الإنذار (LOOP ${record.loop} — #${record.detectorNo} / ${record.placeAr}) نهائياً؟`,
+      onConfirm: async () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        try {
+          await deleteDoc(doc(db, 'fire_alarms', record.id));
+          pushToast('success', 'تم حذف سجل إنذار الحريق');
+        } catch (err) {
+          pushToast('error', 'تعذر حذف سجل إنذار الحريق');
+          handleFirestoreError(err, OperationType.DELETE, `fire_alarms/${record.id}`);
+        }
+      },
+    });
+  };
+
+  // =========================================================================
+  // School Events & Parties Handlers (Reminders + Drive Links)
+  // =========================================================================
+  const mergedSchoolEvents = useMemo(
+    () => mergeSchoolEvents(schoolEventOverrides),
+    [schoolEventOverrides],
+  );
+
+  const upcomingEventReminders = useMemo(
+    () => getUpcomingReminders(mergedSchoolEvents, cairoNow.dateKey),
+    [mergedSchoolEvents, cairoNow.dateKey],
+  );
+
+  const cleanOptionalTime = (t: string): string =>
+    VALIDATION.timePattern.test((t || '').trim()) ? t.trim() : '';
+
+  const handleSaveSchoolEvent = async (id: string | null, payload: SchoolEventPayload) => {
+    if (!uid) return;
+    const targetId = id || createSafeId('evt');
+    const existingCloud = schoolEventOverrides.find((r) => r.id === targetId);
+    const recordedByName = clampStr(activeOperator.name || 'غرفة التحكم', 120) || 'غرفة التحكم';
+    const fields = {
+      title: clampStr(payload.title, 160) || 'فعالية مدرسية',
+      dayLabel: clampStr(payload.dayLabel, 60),
+      startDate: payload.startDate,
+      endDate: VALIDATION.dateKeyPattern.test(payload.endDate) ? payload.endDate : '',
+      startTime: cleanOptionalTime(payload.startTime),
+      endTime: cleanOptionalTime(payload.endTime),
+      audience: clampStr(payload.audience, 180),
+      location: clampStr(payload.location, 160),
+      driveLinks: (payload.driveLinks || [])
+        .map((u) => clampStr(u, 500))
+        .filter(Boolean)
+        .slice(0, 5),
+      posterUrl: clampStr(payload.posterUrl, 500),
+      notes: clampStr(payload.notes, 600),
+      status: payload.status,
+      reminderDaysBefore: clampInt(payload.reminderDaysBefore, 0, 365),
+      isDeleted: false,
+    };
+
+    try {
+      if (existingCloud) {
+        await updateDoc(doc(db, 'school_events', targetId), {
+          ...fields,
+          updatedAt: serverTimestamp(),
+        });
+        void upsertSheetRowIfConnected(
+          'schoolEvents',
+          formatSchoolEventRow({ ...existingCloud, ...fields }),
+        );
+        pushToast('success', `تم تحديث الفعالية: ${fields.title}`);
+      } else {
+        const docData = {
+          orgId: ORG_ID,
+          ...fields,
+          recordedByUid: uid,
+          recordedByName,
+        };
+        await setDoc(doc(db, 'school_events', targetId), {
+          ...docData,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        void upsertSheetRowIfConnected(
+          'schoolEvents',
+          formatSchoolEventRow({ id: targetId, ...docData }),
+        );
+        pushToast('success', `تم حفظ الفعالية وتفعيل التذكير قبل ${fields.reminderDaysBefore} يوم`);
+      }
+    } catch (err) {
+      pushToast('error', 'تعذر حفظ الفعالية — تأكد من البيانات والصلاحيات');
+      handleFirestoreError(
+        err,
+        existingCloud ? OperationType.UPDATE : OperationType.CREATE,
+        `school_events/${targetId}`,
+      );
+    }
+  };
+
+  const handleQuickSchoolEventStatus = async (
+    event: SchoolEvent,
+    nextStatus: SchoolEventStatus,
+  ) => {
+    await handleSaveSchoolEvent(event.id, {
+      title: event.title,
+      dayLabel: event.dayLabel,
+      startDate: event.startDate,
+      endDate: event.endDate,
+      startTime: event.startTime,
+      endTime: event.endTime,
+      audience: event.audience,
+      location: event.location,
+      driveLinks: event.driveLinks,
+      posterUrl: event.posterUrl,
+      notes: event.notes,
+      status: nextStatus,
+      reminderDaysBefore: event.reminderDaysBefore,
+    });
+    pushToast('info', `تم تغيير حالة «${event.title}» إلى: ${EVENT_STATUS_LABELS[nextStatus]}`);
+  };
+
+  const handleDeleteSchoolEvent = async (event: SchoolEvent) => {
+    setConfirmState({
+      open: true,
+      title: 'حذف حفلة / إيفنت',
+      message: `هل تريد حذف «${event.title}» (${event.startDate}) من الجدول؟`,
+      onConfirm: async () => {
+        setConfirmState((s) => ({ ...s, open: false }));
+        const existingCloud = schoolEventOverrides.find((r) => r.id === event.id);
+        try {
+          if (DEFAULT_EVENT_IDS.has(event.id)) {
+            if (existingCloud) {
+              await updateDoc(doc(db, 'school_events', event.id), {
+                isDeleted: true,
+                updatedAt: serverTimestamp(),
+              });
+            } else if (uid) {
+              await setDoc(doc(db, 'school_events', event.id), {
+                orgId: ORG_ID,
+                title: clampStr(event.title, 160) || 'فعالية',
+                dayLabel: clampStr(event.dayLabel, 60),
+                startDate: event.startDate,
+                endDate: event.endDate || '',
+                startTime: cleanOptionalTime(event.startTime),
+                endTime: cleanOptionalTime(event.endTime),
+                audience: clampStr(event.audience, 180),
+                location: clampStr(event.location, 160),
+                driveLinks: (event.driveLinks || []).slice(0, 5),
+                posterUrl: clampStr(event.posterUrl, 500),
+                notes: clampStr(event.notes, 600),
+                status: event.status,
+                reminderDaysBefore: clampInt(event.reminderDaysBefore, 0, 365),
+                isDeleted: true,
+                recordedByUid: uid,
+                recordedByName: clampStr(activeOperator.name || 'غرفة التحكم', 120) || 'غرفة التحكم',
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          } else {
+            await deleteDoc(doc(db, 'school_events', event.id));
+          }
+          pushToast('success', `تم حذف «${event.title}»`);
+        } catch (err) {
+          pushToast('error', 'تعذر حذف الفعالية');
+          handleFirestoreError(err, OperationType.DELETE, `school_events/${event.id}`);
+        }
+      },
+    });
+  };
+
   const totalBackupRecords =
     attendance.length +
     permits.length +
@@ -4261,7 +4813,9 @@ export default function App() {
     studentOverrides.length +
     teamProfiles.length +
     sosAlerts.length +
-    gateInstructions.length;
+    gateInstructions.length +
+    fireAlarms.length +
+    mergedSchoolEvents.length;
 
   const buildFullBackupPayload = (): FullDriveBackupPayload => {
     const now = getCairoParts();
@@ -4295,6 +4849,8 @@ export default function App() {
         teamProfiles,
         sosAlerts,
         gateInstructions,
+        fireAlarms,
+        schoolEvents: mergedSchoolEvents,
       },
     };
   };
@@ -4424,8 +4980,8 @@ export default function App() {
       open: true,
       title: 'مزامنة جميع السجلات مع Google Sheets و Google Drive',
       message: autoDriveBackup
-        ? `سيتم تحديث ملف «SCHUTZ SECURITY - السجل الكامل» (15 ورقة مستقلة) وحفظ نسخة احتياطية كاملة (${totalBackupRecords} سجل) في Google Drive تلقائياً. هل تريد المتابعة؟`
-        : 'سيتم إنشاء أو تحديث ملف «SCHUTZ SECURITY - السجل الكامل» وتقسيم كل البيانات في 15 ورقة مستقلة (بما فيها حركة وسفر المقيمين). هل تريد المتابعة؟',
+        ? `سيتم تحديث ملف «SCHUTZ SECURITY - السجل الكامل» (22 ورقة مستقلة) وحفظ نسخة احتياطية كاملة (${totalBackupRecords} سجل) في Google Drive تلقائياً. هل تريد المتابعة؟`
+        : 'سيتم إنشاء أو تحديث ملف «SCHUTZ SECURITY - السجل الكامل» وتقسيم كل البيانات في 22 ورقة مستقلة (بما فيها الموردين والأمن والشرطة والطلاب والطوارئ والتوجيهات وإنذارات الحريق والحفلات). هل تريد المتابعة؟',
       onConfirm: async () => {
         setConfirmState((s) => ({ ...s, open: false }));
         setSheetsSyncing(true);
@@ -4444,6 +5000,13 @@ export default function App() {
             regularVisitors,
             residents,
             residentLogs,
+            securityShifts,
+            suppliers: SCHOOL_SUPPLIERS,
+            students: studentOverrides,
+            sosAlerts,
+            gateInstructions,
+            fireAlarms,
+            schoolEvents: mergedSchoolEvents,
           });
           setSheetUrl(res.spreadsheetUrl);
 
@@ -4464,7 +5027,7 @@ export default function App() {
               `تمت مزامنة ${res.totalRows} سجل في Sheets + حفظ نسخة كاملة (${payload.totalRecords} سجل) في Google Drive`,
             );
           } else {
-            pushToast('success', `تمت مزامنة ${res.totalRows} سجل في 15 ورقة داخل Google Sheets`);
+            pushToast('success', `تمت مزامنة ${res.totalRows} سجل في 22 ورقة داخل Google Sheets`);
           }
         } catch (err) {
           pushToast(
@@ -4496,8 +5059,15 @@ export default function App() {
       regularVisitors: regularVisitors.length,
       residents: residents.length,
       residentLogs: residentLogs.length,
+      securityShifts: securityShifts.length,
+      suppliers: SCHOOL_SUPPLIERS.length,
+      students: studentOverrides.length,
+      sosAlerts: sosAlerts.length,
+      gateInstructions: gateInstructions.length,
+      fireAlarms: fireAlarms.length,
+      schoolEvents: mergedSchoolEvents.length,
     }),
-    [attendance, permits, keys, keyLogs, patrols, handovers, gateCustodies, incidents, officialReports, roster, regularVisitors, residents, residentLogs],
+    [attendance, permits, keys, keyLogs, patrols, handovers, gateCustodies, incidents, officialReports, roster, regularVisitors, residents, residentLogs, securityShifts, studentOverrides, sosAlerts, gateInstructions, fireAlarms, mergedSchoolEvents],
   );
 
   // Live badge counters
@@ -4514,6 +5084,8 @@ export default function App() {
   const insideVehiclesCount = permits.filter((p) => p.status === 'inside' && p.category === 'vehicle').length;
   const outKeysCount = keys.filter((k) => k.status === 'checked_out').length;
   const openIncidentsCount = incidents.filter((i) => i.status === 'open').length;
+  const activeFireAlarmsCount = fireAlarms.filter((a) => a.status === 'active').length;
+  const activeEventRemindersCount = upcomingEventReminders.length;
 
   // WhatsApp Shift Summary Text
   const whatsAppSummary = useMemo(() => {
@@ -4667,6 +5239,7 @@ export default function App() {
     icon: typeof LayoutDashboard;
     badge?: number;
     amber?: boolean;
+    handoverFocus?: 'all' | 'keys_only' | 'handover_only';
   }
 
   interface GateStation {
@@ -4689,15 +5262,16 @@ export default function App() {
     {
       id: 'main_gate',
       label: tr('البوابة الرئيسية', 'Main Gate'),
-      shortDesc: tr('موظفين · طلاب · الأمن والشرطة · أحوال · زائرين', 'Staff · Students · Security & Police · Status · Visitors'),
+      shortDesc: tr('موظفين · حركة المقيمين · الزيارات · أحوال البوابة · الأمن والشرطة · الطلاب', 'Staff · Residents Movement · Visits · Gate Status · Security & Police · Students'),
       icon: ShieldCheck,
       accentActive: 'bg-sky-500 text-slate-950',
       items: [
         { id: 'attendance', key: 'main_att', label: tr('تسجيل الموظفين', 'Staff Check-in'), icon: UserCheck, badge: todayAttCount },
-        { id: 'students', key: 'main_stu', label: tr('الطلاب (متأخرين / خروج مبكر)', 'Students (Late / Early Exit)'), icon: GraduationCap, badge: todayStudentExitsCount },
-        { id: 'security_service', key: 'main_sec', label: tr('الأمن والشرطة', 'Security & Police'), icon: ShieldCheck, badge: securityOnDutyCount },
+        { id: 'residents', key: 'main_res', label: tr('حركة المقيمين', 'Residents Movement'), icon: Home, badge: residentsOutCount },
+        { id: 'permits_gates', key: 'main_vis', label: tr('الزيارات', 'Visits'), icon: Car, badge: visitorsInsideCount },
         { id: 'handover', key: 'main_hnd', label: tr('أحوال البوابة', 'Gate Status'), icon: ArrowLeftRight },
-        { id: 'permits_gates', key: 'main_vis', label: tr('تسجيل الزائرين', 'Visitors'), icon: Car, badge: visitorsInsideCount },
+        { id: 'security_service', key: 'main_sec', label: tr('الأمن والشرطة', 'Security & Police'), icon: ShieldCheck, badge: securityOnDutyCount },
+        { id: 'students', key: 'main_stu', label: tr('الطلاب', 'Students'), icon: GraduationCap, badge: todayStudentExitsCount },
       ],
     },
     {
@@ -4714,15 +5288,16 @@ export default function App() {
     {
       id: 'workers_gate',
       label: tr('بوابة العمال', 'Workers Gate'),
-      shortDesc: tr('موظفين · زيارات · محاضر · مفاتيح · بلاغات', 'Staff · Visits · Reports · Keys · Incidents'),
+      shortDesc: tr('تسجيل الموظفين والعمال · زيارات · مفاتيح · أحوال · حركة السيارات · البلاغات', 'Staff & Workers · Visits · Keys · Gate Status · Vehicles · Incidents'),
       icon: HardHat,
       accentActive: 'bg-amber-400 text-slate-950',
       items: [
-        { id: 'attendance', key: 'wrk_att', label: tr('تسجيل الموظفين', 'Staff Check-in'), icon: UserCheck, badge: todayAttCount },
+        { id: 'attendance', key: 'wrk_att', label: tr('تسجيل الموظفين والعمال', 'Staff & Workers Check-in'), icon: UserCheck, badge: todayAttCount },
         { id: 'permits_gates', key: 'wrk_wrk', label: tr('زيارات', 'Visits'), icon: HardHat, badge: workersInsideCount },
-        { id: 'forms_print', key: 'wrk_frm', label: tr('المحاضر والطباعة', 'Reports & Print'), icon: Printer },
-        { id: 'handover', key: 'wrk_key', label: tr('المفاتيح', 'Keys'), icon: KeyRound, badge: outKeysCount },
-        { id: 'keys_patrols', key: 'wrk_inc', label: tr('البلاغات والتفقدات', 'Incidents & Patrols'), icon: ClipboardCheck, badge: openIncidentsCount },
+        { id: 'handover', key: 'wrk_key', label: tr('مفاتيح', 'Keys'), icon: KeyRound, badge: outKeysCount, handoverFocus: 'keys_only' },
+        { id: 'handover', key: 'wrk_hnd', label: tr('أحوال', 'Gate Status'), icon: ArrowLeftRight, handoverFocus: 'handover_only' },
+        { id: 'vehicles', key: 'wrk_veh', label: tr('حركة السيارات', 'Vehicles'), icon: CarFront, badge: insideVehiclesCount },
+        { id: 'keys_patrols', key: 'wrk_inc', label: tr('البلاغات', 'Incidents'), icon: ClipboardCheck, badge: openIncidentsCount },
       ],
     },
     {
@@ -4754,6 +5329,8 @@ export default function App() {
         { id: 'residents', key: 'ctl_res', label: tr('المقيمين', 'Residents'), icon: Home, badge: residentsOutCount },
         { id: 'handover', key: 'ctl_hnd', label: tr('الأحوال والمفاتيح', 'Status & Keys'), icon: ArrowLeftRight, badge: outKeysCount },
         { id: 'keys_patrols', key: 'ctl_inc', label: tr('البلاغات والتفقدات', 'Incidents & Patrols'), icon: ClipboardCheck, badge: openIncidentsCount },
+        { id: 'fire_alarms', key: 'ctl_fire', label: tr('إنذارات الحريق', 'Fire Alarms'), icon: Flame, badge: activeFireAlarmsCount },
+        { id: 'events', key: 'ctl_evt', label: tr('الحفلات والإيفنتات', 'Events'), icon: PartyPopper, badge: activeEventRemindersCount },
         { id: 'forms_print', key: 'ctl_frm', label: tr('المحاضر والطباعة', 'Reports & Print'), icon: Printer },
         { id: 'activity_log', key: 'ctl_log', label: tr('سجل التسجيل', 'Activity Log'), icon: History, badge: todayActivityCount },
         { id: 'archive', key: 'ctl_arc', label: tr('الأرشيف', 'Archive'), icon: Archive },
@@ -4820,7 +5397,7 @@ export default function App() {
     effectiveStationId === 'workers_gate' ? 'worker' : 'visitor';
   const handoverFocusMode: 'all' | 'keys_only' | 'handover_only' =
     effectiveStationId === 'workers_gate'
-      ? 'keys_only'
+      ? workersHandoverFocus
       : effectiveStationId === 'main_gate'
         ? 'handover_only'
         : 'all';
@@ -5136,12 +5713,22 @@ export default function App() {
               </span>
               {currentStation.items.map((item) => {
                 const Icon = item.icon;
-                const isActive = activeTab === item.id;
+                const isActive =
+                  activeTab === item.id &&
+                  (!item.handoverFocus || handoverFocusMode === item.handoverFocus);
                 return (
                   <button
                     key={item.key}
                     type="button"
-                    onClick={() => navigateToTab(item.id, currentStation.id)}
+                    onClick={() => {
+                      if (
+                        currentStation.id === 'workers_gate' &&
+                        (item.handoverFocus === 'keys_only' || item.handoverFocus === 'handover_only')
+                      ) {
+                        setWorkersHandoverFocus(item.handoverFocus);
+                      }
+                      navigateToTab(item.id, currentStation.id);
+                    }}
                     className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap shrink-0 cursor-pointer ${
                       isActive
                         ? item.amber
@@ -5195,6 +5782,13 @@ export default function App() {
         stationId={effectiveStationId}
         canManage={canBroadcastInstructions}
         onOpenManager={() => setInstructionsModalOpen(true)}
+      />
+
+      {/* Live Upcoming School Events Reminder Banner */}
+      <UpcomingEventsBanner
+        reminders={upcomingEventReminders}
+        canOpenTab={!isLockedToSingleGate}
+        onOpenEventsTab={() => navigateToTab('events', 'control_room')}
       />
 
       {/* Main Content */}
@@ -5263,6 +5857,11 @@ export default function App() {
             canEdit={isAdmin || isSupervisor}
             shifts={securityShifts}
             keys={keys}
+            companySecurityNames={effectiveCompanySecurityNames}
+            onRenameCompanyMember={handleRenameCompanyMember}
+            onSyncToSheets={handleSyncAllSheets}
+            sheetsConnected={Boolean(getCachedDriveToken())}
+            sheetsSyncing={sheetsSyncing}
             onAddShift={handleAddSecurityShift}
             onEndShift={handleEndSecurityShift}
             onUpdateShift={handleUpdateSecurityShift}
@@ -5352,6 +5951,38 @@ export default function App() {
             onDeletePermit={handleDeletePermit}
             onSaveStudent={handleSaveStudent}
             onDeleteStudentOverride={handleDeleteStudentOverride}
+          />
+        )}
+
+        {activeTab === 'fire_alarms' && (
+          <FireAlarmsTab
+            records={fireAlarms}
+            todayKey={cairoNow.dateKey}
+            nowTimeStr={cairoNow.timeStr}
+            isAdmin={isAdmin}
+            canEdit={isAdmin || isSupervisor}
+            schoolNameAr={settings.schoolNameAr}
+            schoolNameEn={settings.schoolNameEn}
+            operatorName={activeOperator.name || 'غرفة التحكم'}
+            onCreateAlarm={handleCreateFireAlarm}
+            onUpdateAlarm={handleUpdateFireAlarm}
+            onQuickStatus={handleQuickFireAlarmStatus}
+            onDeleteAlarm={handleDeleteFireAlarm}
+          />
+        )}
+
+        {activeTab === 'events' && (
+          <EventsTab
+            events={mergedSchoolEvents}
+            todayKey={cairoNow.dateKey}
+            isAdmin={isAdmin}
+            canEdit={isAdmin || isSupervisor}
+            schoolNameAr={settings.schoolNameAr}
+            schoolNameEn={settings.schoolNameEn}
+            operatorName={activeOperator.name || 'غرفة التحكم'}
+            onSaveEvent={handleSaveSchoolEvent}
+            onQuickStatus={handleQuickSchoolEventStatus}
+            onDeleteEvent={handleDeleteSchoolEvent}
           />
         )}
 
@@ -5485,10 +6116,19 @@ export default function App() {
         initialStartScanner={quickSearchStartScanner}
         currentGateName={activeOperator.gate}
         lockToCurrentGate={isLockedToSingleGate}
+        schoolNameAr={settings.schoolNameAr}
+        schoolNameEn={settings.schoolNameEn}
+        operatorName={activeOperator.name}
         attendance={attendance}
         permits={permits}
         keys={keys}
         incidents={incidents}
+        securityShifts={securityShifts}
+        residents={residents}
+        residentLogs={residentLogs}
+        officialReports={officialReports}
+        gateHandovers={handovers}
+        gateCustodies={gateCustodies}
         onClose={() => setQuickSearchOpen(false)}
         onNavigate={(tab) => navigateToTab(tab, currentStation.id)}
         onQuickExitPermit={(permit) => handlePermitExit(permit)}

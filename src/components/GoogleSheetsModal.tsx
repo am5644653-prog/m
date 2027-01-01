@@ -42,6 +42,13 @@ interface GoogleSheetsModalProps {
     regularVisitors: number;
     residents: number;
     residentLogs: number;
+    securityShifts: number;
+    suppliers: number;
+    students: number;
+    sosAlerts: number;
+    gateInstructions: number;
+    fireAlarms: number;
+    schoolEvents: number;
   };
   onSyncAll: () => void;
   onBackupToDrive: () => void;
@@ -114,6 +121,13 @@ export function GoogleSheetsModal({
     { label: SHEET_TABS.regularVisitors, count: counts.regularVisitors },
     { label: SHEET_TABS.residents, count: counts.residents },
     { label: SHEET_TABS.residentLogs, count: counts.residentLogs },
+    { label: SHEET_TABS.securityShifts, count: counts.securityShifts },
+    { label: SHEET_TABS.suppliers, count: counts.suppliers },
+    { label: SHEET_TABS.students, count: counts.students },
+    { label: SHEET_TABS.sosAlerts, count: counts.sosAlerts },
+    { label: SHEET_TABS.gateInstructions, count: counts.gateInstructions },
+    { label: SHEET_TABS.fireAlarms, count: counts.fireAlarms },
+    { label: SHEET_TABS.schoolEvents, count: counts.schoolEvents },
   ];
 
   const formatDate = (iso?: string) => {
@@ -151,7 +165,7 @@ export function GoogleSheetsModal({
                 Google Drive & Google Sheets
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                نسخ احتياطي كامل لكل بيانات النظام على Google Drive + مزامنة 15 ورقة Sheets
+                نسخ احتياطي كامل لكل بيانات النظام على Google Drive + مزامنة 22 ورقة Sheets
               </p>
             </div>
           </div>
@@ -300,14 +314,14 @@ export function GoogleSheetsModal({
           )}
         </div>
 
-        {/* Section 2: Google Sheets Live Sync (15 separated tabs) */}
+        {/* Section 2: Google Sheets Live Sync (22 separated tabs) */}
         <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800">
           <div className="flex items-center gap-2 text-xs font-bold">
             <FileSpreadsheet className="w-4 h-4 text-emerald-400 shrink-0" />
             <span className={connected ? 'text-emerald-300' : 'text-amber-200'}>
               {connected
                 ? `${SHEETS_TITLE} — الحفظ التلقائي المباشر مفعّل لهذه الجلسة.`
-                : 'اضغط «مزامنة جميع السجلات الآن» للربط بحساب Google وتحديث الـ 15 ورقة.'}
+                : 'اضغط «مزامنة جميع السجلات الآن» للربط بحساب Google وتحديث الـ 22 ورقة.'}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -336,7 +350,7 @@ export function GoogleSheetsModal({
 
         <div className="space-y-2">
           <h3 className="text-xs font-extrabold text-teal-300">
-            الأوراق المنفصلة داخل ملف Google Sheets (15 ورقة مستقلة):
+            الأوراق المنفصلة داخل ملف Google Sheets (22 ورقة مستقلة):
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {tabRows.map((tab) => (

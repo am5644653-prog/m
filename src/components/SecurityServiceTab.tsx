@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  FileSpreadsheet,
   KeyRound,
   LogIn,
   LogOut,
@@ -78,6 +79,7 @@ interface SecurityServiceTabProps {
   onUpdateShift: (
     shift: SecurityShift,
     payload: {
+      personName?: string;
       postOrGate: string;
       shiftLabel: string;
       startTime: string;
@@ -89,6 +91,11 @@ interface SecurityServiceTabProps {
     },
   ) => Promise<void>;
   onDeleteShift: (shift: SecurityShift) => void;
+  companySecurityNames?: Record<string, string>;
+  onRenameCompanyMember?: (username: string, newName: string) => Promise<void>;
+  onSyncToSheets?: () => void;
+  sheetsConnected?: boolean;
+  sheetsSyncing?: boolean;
 }
 
 type SubTab = 'roster' | 'log';
@@ -156,6 +163,11 @@ export function SecurityServiceTab({
   onEndShift,
   onUpdateShift,
   onDeleteShift,
+  companySecurityNames,
+  onRenameCompanyMember,
+  onSyncToSheets,
+  sheetsConnected = false,
+  sheetsSyncing = false,
 }: SecurityServiceTabProps) {
   const [subTab, setSubTab] = useState<SubTab>('roster');
   const [unitFilter, setUnitFilter] = useState<UnitFilter>('all');
@@ -186,6 +198,7 @@ export function SecurityServiceTab({
 
   // Edit shift modal
   const [editingShift, setEditingShift] = useState<SecurityShift | null>(null);
+  const [editPersonName, setEditPersonName] = useState('');
   const [editPost, setEditPost] = useState('');
   const [editShiftLabel, setEditShiftLabel] = useState('');
   const [editStartTime, setEditStartTime] = useState('');
@@ -194,6 +207,25 @@ export function SecurityServiceTab({
   const [editStatus, setEditStatus] = useState<'on_duty' | 'completed'>('on_duty');
   const [editNotes, setEditNotes] = useState('');
   const [editBusy, setEditBusy] = useState(false);
+
+  // Quick Police registration (name + start time + start shift button)
+  const [quickPoliceName, setQuickPoliceName] = useState('');
+  const [quickPoliceTime, setQuickPoliceTime] = useState(nowTimeStr);
+  const [quickPoliceBusy, setQuickPoliceBusy] = useState(false);
+
+  // Edit Company Security member name modal
+  const [renamingMember, setRenamingMember] = useState<SecurityMemberEntry | null>(null);
+  const [renameInput, setRenameInput] = useState('');
+  const [renameBusy, setRenameBusy] = useState(false);
+
+  const companyMembers = useMemo(
+    () =>
+      COMPANY_SECURITY_LIST.map((m) => {
+        const custom = companySecurityNames?.[m.username]?.trim();
+        return custom ? { ...m, fullName: custom } : m;
+      }),
+    [companySecurityNames],
+  );
 
   const postSuggestions = useMemo(() => {
     const set = new Set<string>([...settings.gates, ...DEFAULT_POSTS]);
@@ -264,25 +296,25 @@ export function SecurityServiceTab({
 
   const companyStates = useMemo(() => {
     if (unitFilter === 'police_service') return [];
-    return COMPANY_SECURITY_LIST.map(getMemberStatus).filter((item) => {
+    return companyMembers.map(getMemberStatus).filter((item) => {
       if (unitFilter === 'on_duty' && !item.active) return false;
       if (!qNorm) return true;
       return normalizeArabicName(
         `${item.member.fullName} ${item.active?.postOrGate || ''} ${item.last?.notes || ''}`.toLowerCase(),
       ).includes(qNorm);
     });
-  }, [shifts, activeShifts, todayKey, nowTimeStr, unitFilter, qNorm]);
+  }, [companyMembers, shifts, activeShifts, todayKey, nowTimeStr, unitFilter, qNorm]);
 
-  const policeStates = useMemo(() => {
+  const activePoliceShifts = useMemo(() => {
     if (unitFilter === 'company_security') return [];
-    return POLICE_SERVICE_LIST.map(getMemberStatus).filter((item) => {
-      if (unitFilter === 'on_duty' && !item.active) return false;
+    return activeShifts.filter((s) => {
+      if (s.unit !== 'police_service') return false;
       if (!qNorm) return true;
       return normalizeArabicName(
-        `${item.member.fullName} ${item.active?.postOrGate || ''} ${item.last?.notes || ''}`.toLowerCase(),
+        `${s.personName} ${s.postOrGate} ${s.notes}`.toLowerCase(),
       ).includes(qNorm);
     });
-  }, [shifts, activeShifts, todayKey, nowTimeStr, unitFilter, qNorm]);
+  }, [activeShifts, unitFilter, qNorm]);
 
   const filteredLogs = useMemo(() => {
     return shifts.filter((s) => {
@@ -330,8 +362,10 @@ export function SecurityServiceTab({
   const handleSubmitShift = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = personName.trim();
-    const cleanPost = postOrGate.trim();
-    if (!cleanName || !cleanPost || startTime.length !== 5) return;
+    const cleanPost =
+      postOrGate.trim() ||
+      (unit === 'police_service' ? 'نقطة الشرطة' : settings.gates[0] || 'البوابة الرئيسية');
+    if (!cleanName || startTime.length !== 5) return;
 
     const isCompleted = mode === 'completed' && endTime.length === 5;
     let resolvedEndDate = '';
@@ -363,6 +397,52 @@ export function SecurityServiceTab({
       setModalOpen(false);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleQuickPoliceSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = quickPoliceName.trim();
+    if (cleanName.length < 2) return;
+    const startTimeVal = /^\d{2}:\d{2}$/.test(quickPoliceTime) ? quickPoliceTime : nowTimeStr;
+    setQuickPoliceBusy(true);
+    try {
+      await onAddShift({
+        unit: 'police_service',
+        personName: cleanName,
+        postOrGate: 'نقطة الشرطة',
+        shiftLabel: '',
+        dateKey: todayKey,
+        startTime: startTimeVal,
+        endDateKey: '',
+        endTime: '',
+        durationMinutes: 0,
+        status: 'on_duty',
+        notes: '',
+      });
+      setQuickPoliceName('');
+      setQuickPoliceTime(nowTimeStr);
+    } finally {
+      setQuickPoliceBusy(false);
+    }
+  };
+
+  const openRenameMemberModal = (member: SecurityMemberEntry) => {
+    setRenamingMember(member);
+    setRenameInput(member.fullName);
+  };
+
+  const handleConfirmRename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renamingMember || !onRenameCompanyMember) return;
+    const clean = renameInput.trim();
+    if (clean.length < 2) return;
+    setRenameBusy(true);
+    try {
+      await onRenameCompanyMember(renamingMember.username, clean);
+      setRenamingMember(null);
+    } finally {
+      setRenameBusy(false);
     }
   };
 
@@ -398,6 +478,7 @@ export function SecurityServiceTab({
 
   const openEditModal = (shift: SecurityShift) => {
     setEditingShift(shift);
+    setEditPersonName(shift.personName);
     setEditPost(shift.postOrGate);
     setEditShiftLabel(shift.shiftLabel);
     setEditStartTime(shift.startTime);
@@ -428,6 +509,7 @@ export function SecurityServiceTab({
     setEditBusy(true);
     try {
       await onUpdateShift(editingShift, {
+        personName: editPersonName.trim() || editingShift.personName,
         postOrGate: editPost.trim() || editingShift.postOrGate,
         shiftLabel: editShiftLabel.trim(),
         startTime: editStartTime,
@@ -534,15 +616,28 @@ export function SecurityServiceTab({
               </div>
             </div>
 
-            <span
-              className={`shrink-0 px-2 py-0.5 rounded-lg text-[10px] font-bold border ${
-                isOnDuty
-                  ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40'
-                  : 'bg-slate-800/90 text-slate-400 border-slate-700'
-              }`}
-            >
-              {isOnDuty ? 'في الخدمة' : 'غير مسجل'}
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isCompany && onRenameCompanyMember && (
+                <button
+                  type="button"
+                  onClick={() => openRenameMemberModal(item.member)}
+                  className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-amber-500/20 text-slate-300 hover:text-amber-300 border border-slate-700/80 hover:border-amber-500/40 transition cursor-pointer"
+                  title="تعديل الاسم"
+                  aria-label={`تعديل اسم ${item.member.fullName}`}
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <span
+                className={`shrink-0 px-2 py-0.5 rounded-lg text-[10px] font-bold border ${
+                  isOnDuty
+                    ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40'
+                    : 'bg-slate-800/90 text-slate-400 border-slate-700'
+                }`}
+              >
+                {isOnDuty ? 'في الخدمة' : 'غير مسجل'}
+              </span>
+            </div>
           </div>
 
           {item.active ? (
@@ -671,6 +766,24 @@ export function SecurityServiceTab({
               <Clock className="w-4 h-4 text-amber-300" />
               <span>تسجيل وقت خدمة (من - إلى)</span>
             </button>
+            {onSyncToSheets && (
+              <button
+                type="button"
+                onClick={onSyncToSheets}
+                disabled={sheetsSyncing}
+                className="px-4 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-60 text-emerald-200 border border-emerald-500/40 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                title="مزامنة سجلات الأمن والشرطة مع Google Sheets"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                <span>
+                  {sheetsSyncing
+                    ? 'جاري الحفظ...'
+                    : sheetsConnected
+                      ? 'متصل بـ Google Sheets'
+                      : 'حفظ في Google Sheets'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -784,7 +897,7 @@ export function SecurityServiceTab({
               [
                 { id: 'all', label: `الكل (${ALL_SECURITY_PERSONNEL.length})` },
                 { id: 'company_security', label: `أمن الشركة (${COMPANY_SECURITY_LIST.length})` },
-                { id: 'police_service', label: `خدمة الشرطة (${POLICE_SERVICE_LIST.length})` },
+                { id: 'police_service', label: 'خدمة الشرطة' },
                 { id: 'on_duty', label: `في الخدمة الآن (${stats.totalOnDuty})` },
               ] as const
             ).map((f) => (
@@ -817,25 +930,142 @@ export function SecurityServiceTab({
             </section>
           )}
 
-          {policeStates.length > 0 && (
+          {(activePoliceShifts.length > 0 || unitFilter === 'all' || unitFilter === 'police_service') && (
             <section className="space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-extrabold text-sky-300 flex items-center gap-2">
                   <Shield className="w-4 h-4" />
-                  <span>خدمة الشرطة ({policeStates.length})</span>
+                  <span>خدمة الشرطة</span>
+                  {activePoliceShifts.length > 0 && (
+                    <span className="text-[11px] font-bold text-sky-200 bg-sky-500/15 border border-sky-500/30 rounded-lg px-2 py-0.5 tabular-nums">
+                      {activePoliceShifts.length} في الخدمة
+                    </span>
+                  )}
                 </h2>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-                {policeStates.map(renderMemberCard)}
-              </div>
+
+              <form
+                onSubmit={handleQuickPoliceSubmit}
+                className="rounded-2xl bg-sky-950/25 border border-sky-500/30 p-4 grid grid-cols-1 sm:grid-cols-[1fr_160px_auto] gap-3 items-end"
+              >
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-bold text-sky-200 block">
+                    الاسم
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={120}
+                    list="quick-police-names-list"
+                    value={quickPoliceName}
+                    onChange={(e) => setQuickPoliceName(e.target.value)}
+                    placeholder="اكتب اسم فرد الشرطة..."
+                    className="w-full bg-slate-950/90 border border-sky-500/35 focus:border-sky-400 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none"
+                  />
+                  <datalist id="quick-police-names-list">
+                    {POLICE_SERVICE_LIST.map((m) => (
+                      <option key={m.username} value={m.fullName} />
+                    ))}
+                  </datalist>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-bold text-sky-200 block">
+                    الوقت
+                  </label>
+                  <input
+                    type="time"
+                    required
+                    value={quickPoliceTime}
+                    onChange={(e) => setQuickPoliceTime(e.target.value)}
+                    className="w-full bg-slate-950/90 border border-sky-500/35 focus:border-sky-400 rounded-xl px-3.5 py-2.5 text-sm text-white font-mono outline-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={quickPoliceBusy || quickPoliceName.trim().length < 2}
+                  className="px-5 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 text-sm font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>{quickPoliceBusy ? 'جاري البدء...' : 'بدء الخدمة'}</span>
+                </button>
+              </form>
+
+              {activePoliceShifts.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                  {activePoliceShifts.map((shift) => {
+                    const liveHours = computeDurationHours(shift.dateKey, shift.startTime, {
+                      dateKey: todayKey,
+                      timeStr: nowTimeStr,
+                    });
+                    return (
+                      <div
+                        key={shift.id}
+                        className="rounded-2xl p-4 border bg-sky-950/30 border-sky-500/45 shadow-lg shadow-sky-950/30 flex flex-col justify-between gap-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <h4 className="text-sm font-extrabold text-white truncate">
+                              {shift.personName}
+                            </h4>
+                            <p className="text-[11px] text-sky-200/80 font-mono tabular-nums mt-0.5">
+                              من {shift.startTime} · {formatDurationAr(liveHours)}
+                            </p>
+                          </div>
+                          <span className="shrink-0 px-2 py-0.5 rounded-lg text-[10px] font-bold border bg-emerald-500/20 text-emerald-200 border-emerald-400/40">
+                            في الخدمة
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openEndShiftModal(shift)}
+                            className="flex-1 py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                          >
+                            <LogOut className="w-3.5 h-3.5" />
+                            <span>إنهاء الخدمة</span>
+                          </button>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(shift)}
+                              className="p-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer"
+                              title="تعديل"
+                              aria-label={`تعديل خدمة ${shift.personName}`}
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteShift(shift)}
+                              className="p-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition cursor-pointer"
+                              title="حذف"
+                              aria-label={`حذف خدمة ${shift.personName}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </section>
           )}
 
-          {companyStates.length === 0 && policeStates.length === 0 && (
-            <div className="glass-panel rounded-2xl p-8 text-center text-slate-400 text-xs">
-              لا توجد نتائج مطابقة للبحث أو التصفية المختارة.
-            </div>
-          )}
+          {companyStates.length === 0 &&
+            activePoliceShifts.length === 0 &&
+            unitFilter !== 'all' &&
+            unitFilter !== 'police_service' && (
+              <div className="glass-panel rounded-2xl p-8 text-center text-slate-400 text-xs">
+                لا توجد نتائج مطابقة للبحث أو التصفية المختارة.
+              </div>
+            )}
         </div>
       )}
 
@@ -1123,7 +1353,7 @@ export function SecurityServiceTab({
                 />
                 <datalist id="security-tab-names-list">
                   {(unit === 'company_security'
-                    ? COMPANY_SECURITY_LIST
+                    ? companyMembers
                     : POLICE_SERVICE_LIST
                   ).map((m) => (
                     <option key={m.username} value={m.fullName} />
@@ -1133,11 +1363,11 @@ export function SecurityServiceTab({
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                  نقطة الخدمة / البوابة *
+                  {unit === 'police_service' ? 'نقطة الخدمة (اختياري)' : 'نقطة الخدمة / البوابة *'}
                 </label>
                 <input
                   type="text"
-                  required
+                  required={unit !== 'police_service'}
                   maxLength={100}
                   list="security-posts-list"
                   value={postOrGate}
@@ -1428,6 +1658,21 @@ export function SecurityServiceTab({
             <div className="grid grid-cols-2 gap-3">
               <div className="col-span-2">
                 <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  الاسم *
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={120}
+                  value={editPersonName}
+                  onChange={(e) => setEditPersonName(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 focus:border-teal-400 rounded-xl px-3 py-2 text-xs text-white outline-none"
+                />
+              </div>
+
+              <div className="col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
                   نقطة الخدمة
                 </label>
                 <input
@@ -1538,6 +1783,75 @@ export function SecurityServiceTab({
                 className="px-5 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-60 text-slate-950 text-xs font-extrabold cursor-pointer"
               >
                 {editBusy ? 'جاري الحفظ...' : 'حفظ التعديل'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Rename Company Security Member */}
+      {renamingMember && (
+        <div
+          className="no-print fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => !renameBusy && setRenamingMember(null)}
+        >
+          <form
+            onSubmit={handleConfirmRename}
+            onClick={(e) => e.stopPropagation()}
+            className="glass-panel rounded-2xl max-w-sm w-full p-6 border border-amber-500/35 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-extrabold text-white">
+                  تعديل اسم فرد أمن الشركة
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  رقم #{renamingMember.num} — {renamingMember.fullName}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={renameBusy}
+                onClick={() => setRenamingMember(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                الاسم الجديد *
+              </label>
+              <input
+                type="text"
+                required
+                minLength={2}
+                maxLength={120}
+                autoFocus
+                value={renameInput}
+                onChange={(e) => setRenameInput(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={renameBusy}
+                onClick={() => setRenamingMember(null)}
+                className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                disabled={renameBusy || renameInput.trim().length < 2}
+                className="px-5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 text-xs font-extrabold cursor-pointer"
+              >
+                {renameBusy ? 'جاري الحفظ...' : 'حفظ الاسم'}
               </button>
             </div>
           </form>

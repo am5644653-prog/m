@@ -1,8 +1,13 @@
 import { clearDriveAccessToken, getCachedDriveToken } from './firebase';
 import { ensureDriveAccessToken, DriveAuthError } from './googleDrive';
 import {
+  EVENT_STATUS_LABELS,
+  FIRE_ALARM_CAUSE_LABELS,
+  FIRE_ALARM_STATUS_LABELS,
   GATE_CONDITION_LABELS,
   GATE_CUSTODY_TYPE_LABELS,
+  INSTRUCTION_PRIORITY_LABELS,
+  INSTRUCTION_TARGET_LABELS,
   isWorkerRoleType,
   KEY_STATUS_LABELS,
   OFFICIAL_REPORT_LABELS,
@@ -14,10 +19,16 @@ import {
   RESIDENT_STATUS_LABELS,
   RESIDENT_TYPE_LABELS,
   ROLE_TYPE_LABELS,
+  SECURITY_SHIFT_STATUS_LABELS,
+  SECURITY_UNIT_LABELS,
   SEVERITY_LABELS,
+  SOS_CATEGORY_LABELS,
+  SOS_STATUS_LABELS,
   type AttendanceRecord,
+  type FireAlarmRecord,
   type GateCustody,
   type GateHandover,
+  type GateInstruction,
   type GatePermit,
   type IncidentReport,
   type KeyLog,
@@ -27,11 +38,17 @@ import {
   type ResidentLog,
   type ResidentRecord,
   type RosterPerson,
+  type SchoolEvent,
   type SecurityKey,
+  type SecurityShift,
+  type SosAlert,
+  type StudentOverrideDoc,
 } from '../types';
+import type { SchoolSupplier } from './defaultSuppliers';
 
 export const SHEETS_TITLE = 'SCHUTZ SECURITY - السجل الكامل';
 const SHEETS_STORAGE_KEY = 'schutz_linked_spreadsheet_id';
+const EXTRA_SEARCH_SHEETS_STORAGE_KEY = 'schutz_extra_search_spreadsheet_ids';
 const SHEETS_API = 'https://sheets.googleapis.com/v4/spreadsheets';
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 
@@ -51,6 +68,13 @@ export const SHEET_TABS = {
   regularVisitors: 'الزيارات الأساسية اليومية',
   residents: 'المقيمين والسيارات',
   residentLogs: 'حركة وسفر المقيمين',
+  securityShifts: 'الأمن والشرطة',
+  suppliers: 'موردين المدرسة',
+  students: 'الطلاب والسائقين',
+  sosAlerts: 'إنذارات الطوارئ SOS',
+  gateInstructions: 'التعليمات والتوجيهات',
+  fireAlarms: 'إنذارات الحريق',
+  schoolEvents: 'الحفلات والإيفنتات',
 } as const;
 
 export type SheetTabKey = keyof typeof SHEET_TABS;
@@ -253,6 +277,101 @@ const TAB_HEADERS: Record<SheetTabKey, string[]> = {
     'ملاحظات',
     'مسجل بواسطة',
   ],
+  securityShifts: [
+    'المعرف',
+    'التاريخ',
+    'الجهة',
+    'الاسم',
+    'نقطة الخدمة',
+    'الوردية',
+    'وقت البدء',
+    'تاريخ الانتهاء',
+    'وقت الانتهاء',
+    'المدة (د)',
+    'الحالة',
+    'ملاحظات',
+    'مسجل بواسطة',
+  ],
+  suppliers: [
+    'المعرف',
+    'اسم المورد',
+    'الوصف / الجهة',
+    'رقم التليفون / الموعد',
+    'وش البطاقة (Drive)',
+    'ظهر البطاقة (Drive)',
+    'ملاحظات',
+  ],
+  students: [
+    'المعرف',
+    'اسم الطالب',
+    'الصف',
+    'البوابة',
+    'السائقون المعتمدون',
+    'ملاحظات',
+    'معدل بواسطة',
+  ],
+  sosAlerts: [
+    'المعرف',
+    'التاريخ',
+    'الوقت',
+    'التصنيف',
+    'البوابة',
+    'الفرد',
+    'الحالة',
+    'ملاحظة',
+    'تم الاستلام بواسطة',
+    'تم الإنهاء بواسطة',
+    'وقت الإنهاء',
+  ],
+  gateInstructions: [
+    'المعرف',
+    'التاريخ',
+    'الوقت',
+    'العنوان',
+    'الأهمية',
+    'البوابة المستهدفة',
+    'الحالة',
+    'مثبّت',
+    'الرسالة',
+    'الكاتب',
+  ],
+  fireAlarms: [
+    'المعرف',
+    'التاريخ',
+    'الوقت',
+    'الـ Loop',
+    'رقم الكاشف',
+    'النوع',
+    'المبنى / المنطقة',
+    'الدور',
+    'المكان (عربي)',
+    'المكان (إنجليزي)',
+    'رقم المكان',
+    'الحالة',
+    'السبب',
+    'الإجراء المتخذ',
+    'ملاحظات',
+    'تمت المعالجة بواسطة',
+    'وقت المعالجة',
+    'سجله',
+  ],
+  schoolEvents: [
+    'المعرف',
+    'اسم الحفلة / الإيفنت',
+    'اليوم',
+    'تاريخ البدء',
+    'تاريخ الانتهاء',
+    'من الساعة',
+    'إلى الساعة',
+    'الفئة / الجمهور',
+    'المكان',
+    'الحالة',
+    'التذكير (قبل أيام)',
+    'روابط Drive',
+    'رابط الإعلان',
+    'ملاحظات',
+    'سجله',
+  ],
 };
 
 const ALL_TAB_KEYS = Object.keys(SHEET_TABS) as SheetTabKey[];
@@ -280,6 +399,16 @@ export function getSavedSpreadsheetUrl(): string | null {
   return id ? cachedSpreadsheetUrl || `https://docs.google.com/spreadsheets/d/${id}/edit` : null;
 }
 
+export function extractSpreadsheetId(input: string): string {
+  const trimmed = input.trim();
+  const urlMatch = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+  const extracted = urlMatch ? urlMatch[1] : trimmed;
+  if (!/^[a-zA-Z0-9_-]{15,120}$/.test(extracted)) {
+    throw new Error('رابط أو معرف Google Sheet غير صالح.');
+  }
+  return extracted;
+}
+
 export function setSavedSpreadsheetId(input: string): string | null {
   const trimmed = input.trim();
   if (!trimmed) {
@@ -292,11 +421,7 @@ export function setSavedSpreadsheetId(input: string): string | null {
     }
     return null;
   }
-  const urlMatch = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
-  const extracted = urlMatch ? urlMatch[1] : trimmed;
-  if (!/^[a-zA-Z0-9_-]{15,120}$/.test(extracted)) {
-    throw new Error('رابط أو معرف Google Sheet غير صالح.');
-  }
+  const extracted = extractSpreadsheetId(trimmed);
   cachedSpreadsheetId = extracted;
   cachedSpreadsheetUrl = `https://docs.google.com/spreadsheets/d/${extracted}/edit`;
   try {
@@ -305,6 +430,49 @@ export function setSavedSpreadsheetId(input: string): string | null {
     // ignore
   }
   return extracted;
+}
+
+export function getSavedExtraSearchSpreadsheetIds(): string[] {
+  try {
+    const raw = window.localStorage.getItem(EXTRA_SEARCH_SHEETS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (id): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{15,120}$/.test(id),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function addExtraSearchSpreadsheetId(input: string): { id: string; url: string } {
+  const id = extractSpreadsheetId(input);
+  const current = getSavedExtraSearchSpreadsheetIds();
+  if (!current.includes(id)) {
+    try {
+      window.localStorage.setItem(
+        EXTRA_SEARCH_SHEETS_STORAGE_KEY,
+        JSON.stringify([id, ...current].slice(0, 15)),
+      );
+    } catch {
+      // ignore
+    }
+  }
+  return { id, url: `https://docs.google.com/spreadsheets/d/${id}/edit` };
+}
+
+export function removeExtraSearchSpreadsheetId(id: string): void {
+  const next = getSavedExtraSearchSpreadsheetIds().filter((item) => item !== id);
+  try {
+    if (next.length === 0) {
+      window.localStorage.removeItem(EXTRA_SEARCH_SHEETS_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(EXTRA_SEARCH_SHEETS_STORAGE_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // ignore
+  }
 }
 
 async function sheetsFetch(url: string, init: RequestInit, token: string): Promise<Response> {
@@ -797,6 +965,126 @@ export function formatResidentLogRow(l: ResidentLog): Array<string | number> {
   ];
 }
 
+export function formatSecurityShiftRow(s: SecurityShift): Array<string | number> {
+  return [
+    s.id,
+    s.dateKey,
+    SECURITY_UNIT_LABELS[s.unit],
+    s.personName,
+    s.postOrGate,
+    s.shiftLabel || '',
+    s.startTime,
+    s.endDateKey || '',
+    s.endTime || '',
+    s.durationMinutes || 0,
+    SECURITY_SHIFT_STATUS_LABELS[s.status],
+    s.notes || '',
+    s.recordedByName,
+  ];
+}
+
+export function formatSupplierRow(s: SchoolSupplier): Array<string | number> {
+  return [
+    s.id,
+    s.name,
+    s.description || '',
+    s.phone || '',
+    s.idFrontUrl || '',
+    s.idBackUrl || '',
+    s.notes || '',
+  ];
+}
+
+export function formatStudentRow(s: StudentOverrideDoc): Array<string | number> {
+  const driversSummary = (s.drivers || [])
+    .map((d) => [d.name, d.phone].filter(Boolean).join(' - '))
+    .filter(Boolean)
+    .join(' | ');
+  return [
+    s.id,
+    s.name,
+    s.grade || '',
+    s.gate || '',
+    driversSummary,
+    (s.notes || []).join(' | '),
+    s.updatedByName || '',
+  ];
+}
+
+export function formatSosAlertRow(a: SosAlert): Array<string | number> {
+  return [
+    a.id,
+    a.dateKey,
+    a.timeStr,
+    SOS_CATEGORY_LABELS[a.category]?.ar || a.category,
+    a.gate,
+    a.guardName,
+    SOS_STATUS_LABELS[a.status]?.ar || a.status,
+    a.note || '',
+    a.acknowledgedBy || '',
+    a.resolvedBy || '',
+    a.resolvedTime || '',
+  ];
+}
+
+export function formatGateInstructionRow(g: GateInstruction): Array<string | number> {
+  return [
+    g.id,
+    g.dateKey,
+    g.timeStr,
+    g.title,
+    INSTRUCTION_PRIORITY_LABELS[g.priority]?.ar || g.priority,
+    INSTRUCTION_TARGET_LABELS[g.targetGate]?.ar || g.targetGate,
+    g.active ? 'نشط' : 'مؤرشف',
+    g.pinned ? 'نعم' : 'لا',
+    g.message,
+    g.authorName,
+  ];
+}
+
+export function formatFireAlarmRow(f: FireAlarmRecord): Array<string | number> {
+  return [
+    f.id,
+    f.dateKey,
+    f.timeStr,
+    `LOOP ${f.loop}`,
+    f.detectorNo,
+    f.isCallPoint ? 'كاسر زجاج' : 'كاشف',
+    f.zoneAr,
+    f.floorAr || '',
+    f.placeAr,
+    f.placeEn || '',
+    f.placeNumber || '',
+    FIRE_ALARM_STATUS_LABELS[f.status] || f.status,
+    FIRE_ALARM_CAUSE_LABELS[f.cause] || f.cause,
+    f.actionTaken || '',
+    f.notes || '',
+    f.resolvedBy || '',
+    f.resolvedTime || '',
+    f.recordedByName,
+  ];
+}
+
+export function formatSchoolEventRow(e: SchoolEvent): Array<string | number> {
+  return [
+    e.id,
+    e.title,
+    e.dayLabel || '',
+    e.startDate,
+    e.endDate || '',
+    e.startTime || '',
+    e.endTime || '',
+    e.audience || '',
+    e.location || '',
+    EVENT_STATUS_LABELS[e.status] || e.status,
+    e.reminderDaysBefore,
+    (e.driveLinks || []).join(' | '),
+    e.posterUrl || '',
+    e.notes || '',
+    e.recordedByName,
+  ];
+}
+
 export function getAttendanceTabKey(roleType: AttendanceRecord['roleType']): SheetTabKey {
   return isWorkerRoleType(roleType) ? 'workerAttendance' : 'staffAttendance';
 }
@@ -867,7 +1155,7 @@ export async function upsertSheetRowIfConnected(
 }
 
 /**
- * Full sync of all 15 separated tabs (requires explicit user action & confirmation).
+ * Full sync of all 21 separated tabs (requires explicit user action & confirmation).
  */
 export async function syncAllToGoogleSheets(data: {
   attendance: AttendanceRecord[];
@@ -883,6 +1171,13 @@ export async function syncAllToGoogleSheets(data: {
   regularVisitors: RegularVisitor[];
   residents: ResidentRecord[];
   residentLogs: ResidentLog[];
+  securityShifts: SecurityShift[];
+  suppliers?: SchoolSupplier[];
+  students?: StudentOverrideDoc[];
+  sosAlerts?: SosAlert[];
+  gateInstructions?: GateInstruction[];
+  fireAlarms?: FireAlarmRecord[];
+  schoolEvents?: SchoolEvent[];
 }): Promise<{ spreadsheetId: string; spreadsheetUrl: string; totalRows: number }> {
   const ctx = await ensureMasterSpreadsheet(true);
   if (!ctx) {
@@ -909,6 +1204,13 @@ export async function syncAllToGoogleSheets(data: {
     regularVisitors: data.regularVisitors.map(formatRegularVisitorRow),
     residents: data.residents.map(formatResidentRow),
     residentLogs: data.residentLogs.map(formatResidentLogRow),
+    securityShifts: data.securityShifts.map(formatSecurityShiftRow),
+    suppliers: (data.suppliers || []).map(formatSupplierRow),
+    students: (data.students || []).map(formatStudentRow),
+    sosAlerts: (data.sosAlerts || []).map(formatSosAlertRow),
+    gateInstructions: (data.gateInstructions || []).map(formatGateInstructionRow),
+    fireAlarms: (data.fireAlarms || []).map(formatFireAlarmRow),
+    schoolEvents: (data.schoolEvents || []).map(formatSchoolEventRow),
   };
 
   // Clear existing data ranges (keeping header rows in row 1)
@@ -955,3 +1257,308 @@ export async function syncAllToGoogleSheets(data: {
     totalRows,
   };
 }
+
+export interface SheetTabSnapshot {
+  key: string;
+  title: string;
+  headers: string[];
+  rows: string[][];
+}
+
+export interface SheetsSearchSnapshot {
+  spreadsheetId: string;
+  spreadsheetTitle: string;
+  spreadsheetUrl: string;
+  tabs: SheetTabSnapshot[];
+}
+
+export interface SheetReadError {
+  id: string;
+  title: string;
+  error: string;
+}
+
+export interface SpreadsheetsSearchBundle {
+  snapshots: SheetsSearchSnapshot[];
+  errors: SheetReadError[];
+  masterSpreadsheetId: string | null;
+  extraSpreadsheetIds: string[];
+}
+
+function parseTabValuesToSnapshot(title: string, rawValues: string[][]): SheetTabSnapshot | null {
+  const nonEmptyRows = rawValues.filter((r) =>
+    r.some((cell) => String(cell ?? '').trim().length > 0),
+  );
+  if (nonEmptyRows.length === 0) return null;
+
+  const knownKey = ALL_TAB_KEYS.find((k) => SHEET_TABS[k] === title);
+
+  // Detect optional title/banner row (e.g. ",موردين المدرسه,,,,," above the real header row)
+  const row0NonEmpty = nonEmptyRows[0].filter((c) => String(c ?? '').trim().length > 0).length;
+  const row1NonEmpty =
+    nonEmptyRows.length > 1
+      ? nonEmptyRows[1].filter((c) => String(c ?? '').trim().length > 0).length
+      : 0;
+  const hasBannerRow =
+    !knownKey && nonEmptyRows.length >= 3 && row0NonEmpty <= 2 && row1NonEmpty >= 3 && row1NonEmpty > row0NonEmpty;
+
+  const headerRowIdx = hasBannerRow ? 1 : 0;
+  const headerSource = nonEmptyRows[headerRowIdx].map((h) => String(h ?? '').trim());
+  const dataSource = nonEmptyRows
+    .slice(headerRowIdx + 1)
+    .map((r) => r.map((cell) => String(cell ?? '')));
+
+  if (dataSource.length === 0) {
+    // Single-row sheet with no header separation: still make it searchable!
+    if (nonEmptyRows.length === 1) {
+      const single = nonEmptyRows[0].map((cell) => String(cell ?? ''));
+      return {
+        key: knownKey || title,
+        title,
+        headers: single.map((_, idx) => `عمود ${idx + 1}`),
+        rows: [single],
+      };
+    }
+    return null;
+  }
+
+  const maxCols = Math.max(
+    headerSource.length,
+    ...dataSource.map((r) => r.length),
+  );
+  const headers = Array.from({ length: maxCols }, (_, colIdx) => {
+    const h = headerSource[colIdx];
+    if (h) return h;
+    if (knownKey && TAB_HEADERS[knownKey][colIdx]) return TAB_HEADERS[knownKey][colIdx];
+    return `عمود ${colIdx + 1}`;
+  });
+
+  return {
+    key: knownKey || title,
+    title,
+    headers,
+    rows: dataSource,
+  };
+}
+
+async function readSingleSpreadsheetSnapshot(
+  spreadsheetId: string,
+  fallbackTitle: string,
+  token: string,
+): Promise<SheetsSearchSnapshot | null> {
+  const metaRes = await sheetsFetch(
+    `${SHEETS_API}/${encodeURIComponent(spreadsheetId)}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties(title,sheetType)`,
+    { method: 'GET' },
+    token,
+  );
+  if (!metaRes.ok) {
+    if (metaRes.status === 403) {
+      throw new Error('لا توجد صلاحية لقراءة هذا الشيت بحساب Google الحالي.');
+    }
+    if (metaRes.status === 404) {
+      throw new Error('الملف غير موجود أو تم حذفه.');
+    }
+    throw new Error(`تعذر قراءة بيانات ملف Google Sheets (${metaRes.status}).`);
+  }
+  const meta = (await metaRes.json()) as {
+    spreadsheetId?: string;
+    spreadsheetUrl?: string;
+    properties?: { title?: string };
+    sheets?: Array<{ properties: { title?: string; sheetType?: string } }>;
+  };
+  const spreadsheetTitle = meta.properties?.title || fallbackTitle || 'Google Sheets';
+  const spreadsheetUrl =
+    meta.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
+
+  // Read EVERY grid tab present in the spreadsheet (both app tabs and any custom/extra sheets)
+  const existingTitles = (meta.sheets || [])
+    .filter((s) => !s.properties.sheetType || s.properties.sheetType === 'GRID')
+    .map((s) => s.properties.title)
+    .filter((t): t is string => Boolean(t));
+
+  if (existingTitles.length === 0) {
+    return { spreadsheetId, spreadsheetTitle, spreadsheetUrl, tabs: [] };
+  }
+
+  const tabs: SheetTabSnapshot[] = [];
+  // Batch in chunks of 15 tabs so URL length stays safe even for large workbooks.
+  // Use bare sheet names ('Tab Name') so Google Sheets API returns the entire used range (no row/col cap).
+  const chunkSize = 15;
+  for (let start = 0; start < existingTitles.length; start += chunkSize) {
+    const chunk = existingTitles.slice(start, start + chunkSize);
+    const params = chunk
+      .map((title) => `ranges=${encodeURIComponent(`'${title.replace(/'/g, "''")}'`)}`)
+      .join('&');
+    const valuesRes = await sheetsFetch(
+      `${SHEETS_API}/${encodeURIComponent(spreadsheetId)}/values:batchGet?${params}`,
+      { method: 'GET' },
+      token,
+    );
+
+    if (valuesRes.ok) {
+      const valuesData = (await valuesRes.json()) as {
+        valueRanges?: Array<{ range?: string; values?: string[][] }>;
+      };
+      chunk.forEach((title, idx) => {
+        const rawValues = valuesData.valueRanges?.[idx]?.values || [];
+        const parsed = parseTabValuesToSnapshot(title, rawValues);
+        if (parsed) tabs.push(parsed);
+      });
+    } else {
+      // Fallback per-tab so one failing tab never hides the rest of the workbook
+      for (const title of chunk) {
+        try {
+          const singleRes = await sheetsFetch(
+            `${SHEETS_API}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`'${title.replace(/'/g, "''")}'`)}`,
+            { method: 'GET' },
+            token,
+          );
+          if (!singleRes.ok) continue;
+          const singleData = (await singleRes.json()) as { values?: string[][] };
+          const parsed = parseTabValuesToSnapshot(title, singleData.values || []);
+          if (parsed) tabs.push(parsed);
+        } catch (err) {
+          if (err instanceof DriveAuthError) throw err;
+        }
+      }
+    }
+  }
+
+  return { spreadsheetId, spreadsheetTitle, spreadsheetUrl, tabs };
+}
+
+/**
+ * Reads EVERY tab from the linked master Google Sheet.
+ * Read-only: never creates a new spreadsheet if none exists yet.
+ */
+export async function readAllTabsFromGoogleSheets(
+  allowPrompt = false,
+): Promise<SheetsSearchSnapshot | null> {
+  const token = allowPrompt ? await ensureDriveAccessToken() : getCachedDriveToken();
+  if (!token) return null;
+
+  let spreadsheetId = getSavedSpreadsheetId();
+  if (!spreadsheetId) {
+    const escaped = SHEETS_TITLE.replace(/'/g, "\\'");
+    const q = encodeURIComponent(
+      `name = '${escaped}' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false`,
+    );
+    const searchRes = await sheetsFetch(
+      `${DRIVE_FILES_API}?q=${q}&fields=files(id,name)&pageSize=3`,
+      { method: 'GET' },
+      token,
+    );
+    if (!searchRes.ok) {
+      throw new Error(`تعذر البحث عن ملف Google Sheets (${searchRes.status}).`);
+    }
+    const searchData = (await searchRes.json()) as { files?: Array<{ id: string }> };
+    spreadsheetId = searchData.files?.[0]?.id || null;
+    if (spreadsheetId) {
+      setSavedSpreadsheetId(spreadsheetId);
+    }
+  }
+  if (!spreadsheetId) return null;
+  try {
+    return await readSingleSpreadsheetSnapshot(spreadsheetId, SHEETS_TITLE, token);
+  } catch (err) {
+    if (err instanceof DriveAuthError) throw err;
+    return null;
+  }
+}
+
+/**
+ * Discovers ALL accessible Google Spreadsheets (linked master sheet + extra user-linked sheets
+ * + any other Google Sheets accessible in Drive) and reads EVERY tab from each one.
+ * Read-only: never creates or modifies files.
+ */
+export async function readAllSpreadsheetsWithMeta(
+  allowPrompt = false,
+): Promise<SpreadsheetsSearchBundle> {
+  const masterSpreadsheetId = getSavedSpreadsheetId();
+  const extraSpreadsheetIds = getSavedExtraSearchSpreadsheetIds();
+  const token = allowPrompt ? await ensureDriveAccessToken() : getCachedDriveToken();
+  if (!token) {
+    return {
+      snapshots: [],
+      errors: [],
+      masterSpreadsheetId,
+      extraSpreadsheetIds,
+    };
+  }
+
+  const targetFiles: Array<{ id: string; name: string }> = [];
+  const seen = new Set<string>();
+
+  if (masterSpreadsheetId) {
+    seen.add(masterSpreadsheetId);
+    targetFiles.push({ id: masterSpreadsheetId, name: SHEETS_TITLE });
+  }
+
+  for (const extraId of extraSpreadsheetIds) {
+    if (!seen.has(extraId)) {
+      seen.add(extraId);
+      targetFiles.push({ id: extraId, name: 'شيت مرتبط للبحث' });
+    }
+  }
+
+  try {
+    const q = encodeURIComponent(
+      `mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false`,
+    );
+    const listRes = await sheetsFetch(
+      `${DRIVE_FILES_API}?q=${q}&orderBy=modifiedTime desc&pageSize=25&fields=files(id,name)`,
+      { method: 'GET' },
+      token,
+    );
+    if (listRes.ok) {
+      const listData = (await listRes.json()) as { files?: Array<{ id: string; name: string }> };
+      for (const f of listData.files || []) {
+        if (f.id && !seen.has(f.id) && targetFiles.length < 25) {
+          seen.add(f.id);
+          targetFiles.push({ id: f.id, name: f.name || 'Google Sheets' });
+        }
+      }
+    }
+  } catch {
+    // Fallback to linked spreadsheets only if listing fails
+  }
+
+  const snapshots: SheetsSearchSnapshot[] = [];
+  const errors: SheetReadError[] = [];
+
+  await Promise.all(
+    targetFiles.map(async (f) => {
+      try {
+        const snap = await readSingleSpreadsheetSnapshot(f.id, f.name, token);
+        if (snap) snapshots.push(snap);
+      } catch (err) {
+        if (err instanceof DriveAuthError) throw err;
+        errors.push({
+          id: f.id,
+          title: f.name,
+          error: err instanceof Error ? err.message : 'تعذر قراءة الملف',
+        });
+      }
+    }),
+  );
+
+  // Preserve deterministic order: master first, then extra linked, then Drive-discovered
+  const orderMap = new Map<string, number>(targetFiles.map((f, idx) => [f.id, idx]));
+  snapshots.sort((a, b) => (orderMap.get(a.spreadsheetId) ?? 999) - (orderMap.get(b.spreadsheetId) ?? 999));
+
+  return {
+    snapshots,
+    errors,
+    masterSpreadsheetId,
+    extraSpreadsheetIds,
+  };
+}
+
+export async function readAllSpreadsheetsForSearch(
+  allowPrompt = false,
+): Promise<SheetsSearchSnapshot[]> {
+  const bundle = await readAllSpreadsheetsWithMeta(allowPrompt);
+  return bundle.snapshots;
+}
+
+

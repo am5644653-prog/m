@@ -44,6 +44,8 @@ export type AppTab =
   | 'vehicles'
   | 'residents'
   | 'students'
+  | 'fire_alarms'
+  | 'events'
   | 'keys_patrols'
   | 'handover'
   | 'forms_print'
@@ -116,6 +118,7 @@ export interface CampusSettings {
   controlRoomCanEditTime?: boolean;
   controlRoomCanBroadcast?: boolean;
   controlRoomCanManageSos?: boolean;
+  companySecurityNames?: Record<string, string>;
   updatedByUid: string;
   updatedAt?: Timestamp | null;
 }
@@ -674,6 +677,90 @@ export const INSTRUCTION_TARGET_LABELS: Record<GateInstructionTarget, { ar: stri
   nursery_gate: { ar: 'بوابة الحضانة 2', en: 'Nursery Gate 2' },
   workers_gate: { ar: 'بوابة العمال', en: 'Workers Gate' },
   garage_gate: { ar: 'بوابة الجراج', en: 'Garage Gate' },
+};
+
+export type FireAlarmStatus = 'active' | 'false_alarm' | 'resolved';
+export type FireAlarmCause =
+  | 'real_fire'
+  | 'smoke_steam'
+  | 'dust'
+  | 'maintenance_test'
+  | 'call_point_pressed'
+  | 'fault'
+  | 'other';
+
+export interface FireAlarmRecord {
+  id: string;
+  orgId: typeof ORG_ID;
+  loop: 1 | 2 | 3 | 4;
+  detectorNo: string;
+  zoneAr: string;
+  zoneEn: string;
+  floorAr: string;
+  placeAr: string;
+  placeEn: string;
+  placeNumber: string;
+  isCallPoint: boolean;
+  dateKey: string;
+  monthKey: string;
+  timeStr: string;
+  status: FireAlarmStatus;
+  cause: FireAlarmCause;
+  actionTaken: string;
+  notes: string;
+  resolvedBy: string;
+  resolvedTime: string;
+  recordedByUid: string;
+  recordedByName: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export const FIRE_ALARM_STATUS_LABELS: Record<FireAlarmStatus, string> = {
+  active: 'إنذار نشط — قيد الفحص',
+  false_alarm: 'إنذار كاذب',
+  resolved: 'تمت المعالجة والإعادة',
+};
+
+export const FIRE_ALARM_CAUSE_LABELS: Record<FireAlarmCause, string> = {
+  real_fire: 'حريق فعلي / دخان',
+  smoke_steam: 'بخار / دخان مطبخ أو فرن',
+  dust: 'غبار / أعمال صيانة',
+  maintenance_test: 'اختبار دوري / صيانة',
+  call_point_pressed: 'ضغط كاسر زجاج يدوي',
+  fault: 'عطل فني بالكاشف / اللوب',
+  other: 'سبب آخر / غير محدد',
+};
+
+export type SchoolEventStatus = 'scheduled' | 'cancelled' | 'completed';
+
+export interface SchoolEvent {
+  id: string;
+  orgId: typeof ORG_ID;
+  title: string;
+  dayLabel: string;
+  startDate: string;
+  endDate: string;
+  startTime: string;
+  endTime: string;
+  audience: string;
+  location: string;
+  driveLinks: string[];
+  posterUrl: string;
+  notes: string;
+  status: SchoolEventStatus;
+  reminderDaysBefore: number;
+  isDeleted: boolean;
+  recordedByUid: string;
+  recordedByName: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export const EVENT_STATUS_LABELS: Record<SchoolEventStatus, string> = {
+  scheduled: 'مجدولة',
+  completed: 'منتهية / تمت',
+  cancelled: 'ملغاة',
 };
 
 export function clampStr(val: string, maxLen: number): string {

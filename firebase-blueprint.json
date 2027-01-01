@@ -50,6 +50,7 @@
         "controlRoomCanEditTime": { "type": "boolean" },
         "controlRoomCanBroadcast": { "type": "boolean" },
         "controlRoomCanManageSos": { "type": "boolean" },
+        "companySecurityNames": { "type": "object", "description": "Optional custom display name overrides for company security personnel keyed by username" },
         "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -500,6 +501,64 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["orgId", "title", "message", "priority", "targetGate", "active", "pinned", "dateKey", "timeStr", "authorName", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "FireAlarm": {
+      "title": "FireAlarm",
+      "description": "Fire alarm panel event log mapped to Loops 1-4 detectors and manual call points.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["schutz-alex"] },
+        "loop": { "type": "integer", "enum": [1, 2, 3, 4] },
+        "detectorNo": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "zoneAr": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "zoneEn": { "type": "string", "maxLength": 140 },
+        "floorAr": { "type": "string", "maxLength": 40 },
+        "placeAr": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "placeEn": { "type": "string", "maxLength": 180 },
+        "placeNumber": { "type": "string", "maxLength": 40 },
+        "isCallPoint": { "type": "boolean" },
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "monthKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}$", "maxLength": 7 },
+        "timeStr": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$", "maxLength": 5 },
+        "status": { "type": "string", "enum": ["active", "false_alarm", "resolved"] },
+        "cause": { "type": "string", "enum": ["real_fire", "smoke_steam", "dust", "maintenance_test", "call_point_pressed", "fault", "other"] },
+        "actionTaken": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "resolvedBy": { "type": "string", "maxLength": 120 },
+        "resolvedTime": { "type": "string", "maxLength": 5 },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "loop", "detectorNo", "zoneAr", "zoneEn", "floorAr", "placeAr", "placeEn", "placeNumber", "isCallPoint", "dateKey", "monthKey", "timeStr", "status", "cause", "actionTaken", "notes", "resolvedBy", "resolvedTime", "recordedByUid", "recordedByName", "createdAt", "updatedAt"]
+    },
+    "SchoolEvent": {
+      "title": "SchoolEvent",
+      "description": "School events, parties, and ceremonies schedule with configurable advance reminders and Drive links.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["schutz-alex"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "dayLabel": { "type": "string", "maxLength": 60 },
+        "startDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "endDate": { "type": "string", "maxLength": 10 },
+        "startTime": { "type": "string", "maxLength": 5 },
+        "endTime": { "type": "string", "maxLength": 5 },
+        "audience": { "type": "string", "maxLength": 180 },
+        "location": { "type": "string", "maxLength": 160 },
+        "driveLinks": { "type": "array", "description": "Up to 5 Google Drive folder or file URLs" },
+        "posterUrl": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["scheduled", "cancelled", "completed"] },
+        "reminderDaysBefore": { "type": "integer", "minimum": 0, "maximum": 365 },
+        "isDeleted": { "type": "boolean" },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "title", "dayLabel", "startDate", "endDate", "startTime", "endTime", "audience", "location", "driveLinks", "posterUrl", "notes", "status", "reminderDaysBefore", "isDeleted", "recordedByUid", "recordedByName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -590,6 +649,14 @@
     "/gate_instructions/{instructionId}": {
       "schema": { "$ref": "GateInstruction" },
       "description": "Instant operational instructions broadcast from Control Room to all or specific gates."
+    },
+    "/fire_alarms/{alarmId}": {
+      "schema": { "$ref": "FireAlarm" },
+      "description": "Control Room fire alarm activation logs linked to Loops 1-4 detectors and call points."
+    },
+    "/school_events/{eventId}": {
+      "schema": { "$ref": "SchoolEvent" },
+      "description": "School events, parties, and ceremonies schedule with reminders and Drive links."
     }
   }
 }

@@ -686,6 +686,8 @@ export interface FullDriveBackupPayload {
     teamProfiles: unknown[];
     sosAlerts: unknown[];
     gateInstructions: unknown[];
+    fireAlarms?: unknown[];
+    schoolEvents?: unknown[];
   };
 }
 
@@ -832,6 +834,96 @@ export async function downloadDriveBackupJson(fileId: string): Promise<string> {
   }
   return res.text();
 }
+
+export interface DriveIndexedFile extends DriveFileSummary {
+  folderName: string;
+}
+
+export interface DriveSearchIndexMeta {
+  folderUrl: string;
+  files: DriveIndexedFile[];
+  latestBackupFile?: DriveIndexedFile;
+}
+
+/**
+ * Lists files across the app's root Google Drive folder and its immediate subfolders.
+ * Read-only: never creates new folders.
+ */
+export async function listAllDriveFilesForSearch(
+  allowPrompt = false,
+): Promise<DriveSearchIndexMeta | null> {
+  const token = allowPrompt ? await ensureDriveAccessToken() : getCachedDriveToken();
+  if (!token) return null;
+
+  const escapedRoot = DRIVE_FOLDER_NAME.replace(/'/g, "\\'");
+  const rootQ = encodeURIComponent(
+    `name = '${escapedRoot}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
+  );
+  const rootRes = await driveFetch(
+    `${DRIVE_FILES_API}?q=${rootQ}&fields=files(id,name)&pageSize=3`,
+    { method: 'GET' },
+    token,
+  );
+  if (!rootRes.ok) {
+    throw new Error(`تعذر الوصول إلى مجلد Google Drive (${rootRes.status}).`);
+  }
+  const rootData = (await rootRes.json()) as { files?: Array<{ id: string; name: string }> };
+  const rootId = rootData.files?.[0]?.id;
+  if (!rootId) return null;
+
+  const folderUrl = `https://drive.google.com/drive/folders/${rootId}`;
+  const files: DriveIndexedFile[] = [];
+
+  const listChildren = async (parentId: string, folderName: string) => {
+    const q = encodeURIComponent(`'${parentId}' in parents and trashed = false`);
+    const res = await driveFetch(
+      `${DRIVE_FILES_API}?q=${q}&orderBy=createdTime desc&pageSize=100&fields=files(id,name,webViewLink,createdTime,mimeType)`,
+      { method: 'GET' },
+      token,
+    );
+    if (!res.ok) return [] as DriveFileSummary[];
+    const data = (await res.json()) as { files?: DriveFileSummary[] };
+    return (data.files || []).map((f) => ({
+      ...f,
+      folderName,
+      webViewLink: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`,
+    }));
+  };
+
+  const rootChildren = (await listChildren(rootId, 'المحاضر والتقارير')) as DriveIndexedFile[];
+  const subfolders: DriveIndexedFile[] = [];
+  for (const item of rootChildren) {
+    if (item.mimeType === 'application/vnd.google-apps.folder') {
+      subfolders.push(item);
+    } else {
+      files.push(item);
+    }
+  }
+
+  const subResults = await Promise.all(
+    subfolders.slice(0, 6).map(async (sub) => {
+      const children = (await listChildren(sub.id, sub.name)) as DriveIndexedFile[];
+      return children.filter((c) => c.mimeType !== 'application/vnd.google-apps.folder');
+    }),
+  );
+  for (const group of subResults) {
+    files.push(...group);
+  }
+
+  // Prefer schutz-latest-backup.json, otherwise newest JSON backup
+  const jsonBackups = files.filter(
+    (f) => f.mimeType === 'application/json' || f.name.toLowerCase().endsWith('.json'),
+  );
+  const latestBackupFile =
+    jsonBackups.find((f) => f.name === 'schutz-latest-backup.json') || jsonBackups[0];
+
+  return {
+    folderUrl,
+    files,
+    latestBackupFile,
+  };
+}
+
 
 function wrapA4Html(title: string, settings: CampusSettings, bodyHtml: string, footerHtml?: string): string {
   const schoolAr = settings.schoolNameAr.includes('شودس')
