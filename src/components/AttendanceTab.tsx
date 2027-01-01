@@ -97,6 +97,7 @@ interface AttendanceTabProps {
     group: AttendanceGroup;
     roleType: AttendanceRoleType;
     phone: string;
+    shift?: string;
   }) => Promise<void>;
   onBulkAddRoster: (
     items: Array<{
@@ -151,6 +152,7 @@ export function AttendanceTab({
 
   const [selectedDate, setSelectedDate] = useState(todayKey);
   const [customTime, setCustomTime] = useState('');
+  const [activeShiftOverride, setActiveShiftOverride] = useState('');
   const [gate, setGate] = useState(operator.gate || settings.gates[0] || 'البوابة الرئيسية');
   const [filter, setFilter] = useState<StatusFilter>('all');
   const [search, setSearch] = useState('');
@@ -160,6 +162,7 @@ export function AttendanceTab({
   const [tempName, setTempName] = useState('');
   const [tempDept, setTempDept] = useState('');
   const [tempRoleType, setTempRoleType] = useState<AttendanceRoleType>('maintenance');
+  const [tempShift, setTempShift] = useState(settings.shifts[0] || '');
   const [tempNotes, setTempNotes] = useState('');
   const [saveToRoster, setSaveToRoster] = useState(true);
   const [submittingTemp, setSubmittingTemp] = useState(false);
@@ -169,6 +172,7 @@ export function AttendanceTab({
   const [rDept, setRDept] = useState('');
   const [rGroup, setRGroup] = useState<AttendanceGroup>('staff');
   const [rRoleType, setRRoleType] = useState<AttendanceRoleType>('teacher');
+  const [rShift, setRShift] = useState(settings.shifts[0] || '');
   const [rPhone, setRPhone] = useState('');
   const [savingSingle, setSavingSingle] = useState(false);
 
@@ -379,7 +383,8 @@ export function AttendanceTab({
 
   // Manual Time Edit modal state (Supervisor & Control Room only)
   const [editTimeRec, setEditTimeRec] = useState<AttendanceRecord | null>(null);
-  const [editTimeThreshold, setEditTimeThreshold] = useState<string>(settings.lateThreshold);
+  const [editTimeShiftLabel, setEditTimeShiftLabel] = useState<string>('');
+  const [editTimeThreshold, setEditTimeThreshold] = useState<string>('');
   const [editInTime, setEditInTime] = useState('');
   const [editOutTime, setEditOutTime] = useState('');
   const [editExitTime, setEditExitTime] = useState('');
@@ -389,8 +394,10 @@ export function AttendanceTab({
 
   const openEditTimeModal = (rec: AttendanceRecord, person?: RosterPerson | null) => {
     if (!canEditTime) return;
+    const resolvedShift = person?.shift || activeShiftOverride || '';
     setEditTimeRec(rec);
-    setEditTimeThreshold(extractShiftStartTime(person?.shift) || settings.lateThreshold);
+    setEditTimeShiftLabel(resolvedShift);
+    setEditTimeThreshold(extractShiftStartTime(resolvedShift) || '');
     setEditInTime(rec.checkInTime);
     setEditOutTime(rec.checkOutTime || '');
     setEditExitTime(rec.exitPermitTime || '');
@@ -505,7 +512,8 @@ export function AttendanceTab({
 
   const getEarlyMinutes = (rec: AttendanceRecord, person?: RosterPerson | null) => {
     if (rec.isLate) return 0;
-    const threshold = extractShiftStartTime(person?.shift) || settings.lateThreshold;
+    const threshold = extractShiftStartTime(person?.shift || activeShiftOverride);
+    if (!threshold) return 0;
     return computeEarlyMinutes(rec.checkInTime, threshold);
   };
 
@@ -542,7 +550,7 @@ export function AttendanceTab({
         }
         return true;
       });
-  }, [groupRoster, recordByName, filter, search, settings.lateThreshold]);
+  }, [groupRoster, recordByName, filter, search, activeShiftOverride]);
 
   // Records logged for names NOT currently in the fixed roster (e.g. substitutes/temporary)
   const extraDayRecords = useMemo(() => {
@@ -563,7 +571,7 @@ export function AttendanceTab({
       }
       return true;
     });
-  }, [groupDayRecords, groupRoster, filter, search, settings.lateThreshold]);
+  }, [groupDayRecords, groupRoster, filter, search, activeShiftOverride]);
 
   const groupStats = useMemo(() => {
     const totalRoster = groupRoster.length;
@@ -579,19 +587,21 @@ export function AttendanceTab({
     const totalOvertimeMins = groupDayRecords.reduce((sum, r) => sum + (r.overtimeMinutes || 0), 0);
     const overtimeCount = groupDayRecords.filter((r) => (r.overtimeMinutes || 0) > 0).length;
     return { totalRoster, present, inside, out, early, late, absent, totalOvertimeMins, overtimeCount };
-  }, [groupRoster, groupDayRecords, recordByName, personByName, settings.lateThreshold]);
+  }, [groupRoster, groupDayRecords, recordByName, personByName, activeShiftOverride]);
 
   const handleQuickCheckIn = async (person: RosterPerson) => {
     setBusyId(person.id);
     try {
+      const chosenShift = activeShiftOverride || person.shift || '';
+      const shiftStart = extractShiftStartTime(chosenShift) || '';
       await onCheckIn({
         personName: person.fullName,
         department: person.department,
         roleType: person.roleType,
         checkInTime: activeTime,
         gate,
-        notes: '',
-        lateThreshold: extractShiftStartTime(person.shift) || settings.lateThreshold,
+        notes: activeShiftOverride ? `الوردية: ${activeShiftOverride}` : '',
+        lateThreshold: shiftStart,
       });
     } finally {
       setBusyId(null);
@@ -615,6 +625,7 @@ export function AttendanceTab({
     setSubmittingTemp(true);
     try {
       const dept = tempDept.trim() || (group === 'worker' ? 'العمال والخدمات' : 'الهيئة الإدارية');
+      const shiftStart = extractShiftStartTime(tempShift) || '';
       await onCheckIn({
         personName: cleaned,
         department: dept,
@@ -622,6 +633,7 @@ export function AttendanceTab({
         checkInTime: activeTime,
         gate,
         notes: tempNotes,
+        lateThreshold: shiftStart,
       });
       if (saveToRoster) {
         const exists = roster.some(
@@ -634,6 +646,7 @@ export function AttendanceTab({
             group,
             roleType: tempRoleType,
             phone: '',
+            shift: tempShift || undefined,
           });
         }
       }
@@ -657,6 +670,7 @@ export function AttendanceTab({
         group: rGroup,
         roleType: rRoleType,
         phone: rPhone.trim(),
+        shift: rShift || undefined,
       });
       setRName('');
       setRPhone('');
@@ -859,7 +873,8 @@ export function AttendanceTab({
     downloadCsv(`schutz-attendance-${fileLabel}-${selectedDate}.csv`, headers, exportRows);
   };
 
-  const previewLate = computeLateMinutes(activeTime, settings.lateThreshold);
+  const tempShiftStart = extractShiftStartTime(tempShift) || '';
+  const previewLate = tempShiftStart ? computeLateMinutes(activeTime, tempShiftStart) : 0;
 
   return (
     <div className="space-y-5">
@@ -1101,6 +1116,18 @@ export function AttendanceTab({
                   placeholder="الهاتف (اختياري)"
                   className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs font-mono text-white outline-none"
                 />
+                <select
+                  value={rShift}
+                  onChange={(e) => setRShift(e.target.value)}
+                  className="sm:col-span-2 bg-slate-950 border border-sky-500/40 focus:border-sky-400 rounded-xl px-3 py-2.5 text-xs text-white outline-none"
+                >
+                  <option value="">بدون وردية محددة (لا يُحتسب تأخير)</option>
+                  {settings.shifts.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
               </div>
               <button
                 type="submit"
@@ -1289,14 +1316,14 @@ export function AttendanceTab({
                 <h3 className="text-sm font-extrabold text-white">
                   تسجيل حضور ({ATTENDANCE_GROUP_LABELS[group]}) — اسم غير مدرج بالقائمة
                 </h3>
-                {previewLate > 0 && (
+                {previewLate > 0 && tempShiftStart && (
                   <span className="text-xs font-bold text-amber-300 flex items-center gap-1 tabular-nums">
                     <ClockAlert className="w-4 h-4" />
-                    تأخير {previewLate} د
+                    تأخير {previewLate} د (عن {tempShiftStart})
                   </span>
                 )}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                 <input
                   type="text"
                   required
@@ -1323,6 +1350,18 @@ export function AttendanceTab({
                   {GROUP_ROLE_TYPES[group].map((rt) => (
                     <option key={rt} value={rt}>
                       {ROLE_TYPE_LABELS[rt]}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={tempShift}
+                  onChange={(e) => setTempShift(e.target.value)}
+                  className="bg-slate-950 border border-sky-500/40 focus:border-sky-400 rounded-xl px-3 py-2.5 text-xs text-white outline-none"
+                >
+                  <option value="">بدون وردية (بدون تأخير)</option>
+                  {settings.shifts.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
                     </option>
                   ))}
                 </select>
@@ -1386,7 +1425,7 @@ export function AttendanceTab({
               </div>
             </div>
             <div className="glass-panel rounded-2xl p-3.5">
-              <div className="text-[11px] text-slate-400">متأخرون ({settings.lateThreshold})</div>
+              <div className="text-[11px] text-slate-400">متأخرون (حسب الوردية)</div>
               <div className="text-xl font-black font-mono tabular-nums text-amber-400 mt-0.5">
                 {groupStats.late}
               </div>
@@ -1430,6 +1469,36 @@ export function AttendanceTab({
                     }`}
                   >
                     {item.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Per-shift lateness mode selector */}
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="font-bold text-sky-300 shrink-0">احتساب التأخير حسب الوردية:</span>
+                <button
+                  type="button"
+                  onClick={() => setActiveShiftOverride('')}
+                  className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                    !activeShiftOverride
+                      ? 'bg-sky-400 text-slate-950'
+                      : 'bg-slate-950 border border-slate-700 text-slate-300 hover:border-sky-400/60'
+                  }`}
+                >
+                  وردية كل شخص
+                </button>
+                {settings.shifts.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setActiveShiftOverride(s)}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                      activeShiftOverride === s
+                        ? 'bg-sky-400 text-slate-950'
+                        : 'bg-slate-950 border border-slate-700 text-slate-300 hover:border-sky-400/60'
+                    }`}
+                  >
+                    {s}
                   </button>
                 ))}
               </div>
@@ -1555,8 +1624,10 @@ export function AttendanceTab({
                             <div className="font-bold text-slate-100">{person.fullName}</div>
                             <div className="text-[11px] text-slate-400">
                               {person.department} · {ROLE_TYPE_LABELS[person.roleType]}
-                              {person.shift && (
+                              {person.shift ? (
                                 <span className="text-sky-300/90 mr-1.5">· الوردية: {person.shift}</span>
+                              ) : (
+                                <span className="text-slate-500 mr-1.5">· بدون وردية</span>
                               )}
                             </div>
                           </td>
@@ -2138,7 +2209,7 @@ export function AttendanceTab({
                       onClick={() => setEditShift('')}
                       className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] cursor-pointer"
                     >
-                      الموعد العام ({settings.lateThreshold})
+                      بدون وردية (بدون تأخير)
                     </button>
                   )}
                 </div>
@@ -2147,13 +2218,13 @@ export function AttendanceTab({
                   maxLength={100}
                   value={editShift}
                   onChange={(e) => setEditShift(e.target.value)}
-                  placeholder={`مثال: 07:00 - 15:00 (فارغ = الموعد العام ${settings.lateThreshold})`}
+                  placeholder="مثال: 07:00 - 15:00 (فارغ = بدون احتساب تأخير)"
                   className="w-full bg-slate-950 border border-slate-700 focus:border-sky-400 rounded-xl px-3 py-2.5 text-xs text-white outline-none"
                 />
                 <p className="text-[11px] text-slate-400 mt-1 tabular-nums">
                   {extractShiftStartTime(editShift)
                     ? `يُحتسب التأخير تلقائياً بعد الساعة ${extractShiftStartTime(editShift)}`
-                    : `يُحتسب التأخير تلقائياً حسب الموعد العام (${settings.lateThreshold})`}
+                    : 'بدون وردية محددة — لن يُحتسب تأخير حتى تختار وردية'}
                 </p>
               </div>
 
@@ -2596,7 +2667,8 @@ export function AttendanceTab({
                 <div>
                   <h3 className="text-sm font-extrabold text-white">تعديل التوقيت يدوياً</h3>
                   <p className="text-[11px] text-slate-400 tabular-nums">
-                    {editTimeRec.personName} · {editTimeRec.dateKey} (الموعد: {editTimeThreshold})
+                    {editTimeRec.personName} · {editTimeRec.dateKey}{' '}
+                    {editTimeThreshold ? `(بداية الوردية: ${editTimeThreshold})` : '(بدون احتساب تأخير)'}
                   </p>
                 </div>
               </div>
@@ -2611,6 +2683,41 @@ export function AttendanceTab({
             </div>
 
             <div className="space-y-3">
+              {/* Per-shift selector for lateness recalculation */}
+              <div className="rounded-xl bg-sky-500/5 border border-sky-500/25 p-3 space-y-2">
+                <label className="block text-[11px] font-bold text-sky-300">
+                  الوردية لاحتساب التأخير
+                </label>
+                <select
+                  value={editTimeShiftLabel}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setEditTimeShiftLabel(val);
+                    setEditTimeThreshold(extractShiftStartTime(val) || '');
+                  }}
+                  className="w-full bg-slate-950 border border-slate-700 focus:border-sky-400 rounded-xl px-3 py-2 text-xs text-white outline-none"
+                >
+                  <option value="">بدون وردية (بدون احتساب تأخير)</option>
+                  {settings.shifts.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-slate-400">أو وقت بداية مخصص:</span>
+                  <input
+                    type="time"
+                    value={editTimeThreshold}
+                    onChange={(e) => {
+                      setEditTimeThreshold(e.target.value);
+                      setEditTimeShiftLabel('');
+                    }}
+                    className="bg-slate-950 border border-slate-700 focus:border-sky-400 rounded-lg px-2 py-1 text-xs font-mono text-white outline-none"
+                  />
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-teal-300 mb-1">
@@ -2651,15 +2758,18 @@ export function AttendanceTab({
               {/^\d{2}:\d{2}$/.test(editInTime) && (
                 <div className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-[11px] tabular-nums">
                   {(() => {
+                    if (!editTimeThreshold) {
+                      return <span className="text-slate-300 font-bold">بدون وردية محددة — لن يُحتسب تأخير</span>;
+                    }
                     const late = computeLateMinutes(editInTime, editTimeThreshold);
                     if (late > 0) {
-                      return <span className="text-amber-300 font-bold">سيُحتسب: تأخير {late} دقيقة</span>;
+                      return <span className="text-amber-300 font-bold">سيُحتسب: تأخير {late} دقيقة (عن {editTimeThreshold})</span>;
                     }
                     const early = computeEarlyMinutes(editInTime, editTimeThreshold);
                     if (early > 0) {
-                      return <span className="text-sky-300 font-bold">سيُحتسب: حضور مبكر {early} دقيقة</span>;
+                      return <span className="text-sky-300 font-bold">سيُحتسب: حضور مبكر {early} دقيقة (عن {editTimeThreshold})</span>;
                     }
-                    return <span className="text-emerald-300 font-bold">سيُحتسب: في الموعد تماماً</span>;
+                    return <span className="text-emerald-300 font-bold">سيُحتسب: في الموعد تماماً ({editTimeThreshold})</span>;
                   })()}
                 </div>
               )}

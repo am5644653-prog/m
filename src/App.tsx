@@ -1450,12 +1450,12 @@ export default function App() {
     const threshold =
       payload.lateThreshold && VALIDATION.timePattern.test(payload.lateThreshold)
         ? payload.lateThreshold
-        : settings.lateThreshold;
+        : '';
     const effectiveCheckInTime =
       canEditTime && VALIDATION.timePattern.test(payload.checkInTime)
         ? payload.checkInTime
         : cairoNow.timeStr;
-    const lateMins = computeLateMinutes(effectiveCheckInTime, threshold);
+    const lateMins = threshold ? computeLateMinutes(effectiveCheckInTime, threshold) : 0;
     const cleanPersonName = clampStr(payload.personName, VALIDATION.maxName);
     const cleanDepartment = clampStr(payload.department, VALIDATION.maxDepartment);
     const cleanGate = clampStr(payload.gate, VALIDATION.maxGate);
@@ -1579,8 +1579,10 @@ export default function App() {
     const threshold =
       next.lateThreshold && VALIDATION.timePattern.test(next.lateThreshold)
         ? next.lateThreshold
-        : settings.lateThreshold;
-    const lateMins = clampInt(computeLateMinutes(next.checkInTime, threshold), 0, 1440);
+        : '';
+    const lateMins = threshold
+      ? clampInt(computeLateMinutes(next.checkInTime, threshold), 0, 1440)
+      : 0;
     const nextStatus: 'in' | 'out' = cleanOut ? 'out' : 'in';
     const cleanNotes =
       next.notes !== undefined ? clampStr(next.notes, VALIDATION.maxNotes) : record.notes;
@@ -1763,6 +1765,7 @@ export default function App() {
     group: AttendanceGroup;
     roleType: AttendanceRoleType;
     phone: string;
+    shift?: string;
   }) => {
     if (!uid) return;
     const fullName = clampStr(payload.fullName, VALIDATION.maxName);
@@ -1773,6 +1776,7 @@ export default function App() {
     const id = createSafeId(payload.group === 'worker' ? 'wkr' : 'stf');
     const cleanDept = clampStr(payload.department || 'عام', VALIDATION.maxDepartment);
     const cleanPhone = clampStr(payload.phone, VALIDATION.maxPhone);
+    const cleanShift = clampStr(payload.shift || '', VALIDATION.maxShift);
     const rosterRecord: RosterPerson = {
       id,
       orgId: ORG_ID,
@@ -1781,6 +1785,7 @@ export default function App() {
       group: payload.group,
       roleType: payload.roleType,
       phone: cleanPhone,
+      ...(cleanShift ? { shift: cleanShift } : {}),
       active: true,
       createdByUid: uid,
     };
@@ -1792,6 +1797,7 @@ export default function App() {
         group: payload.group,
         roleType: payload.roleType,
         phone: cleanPhone,
+        ...(cleanShift ? { shift: cleanShift } : {}),
         active: true,
         createdByUid: uid,
         createdAt: serverTimestamp(),

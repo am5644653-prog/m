@@ -653,7 +653,7 @@ export function DashboardTab({
         >
           <div className="flex items-center justify-between text-slate-300 text-xs mb-1 gap-1">
             <span className="leading-tight font-semibold">
-              {tr(`متأخرون (${settings.lateThreshold})`, `Late (${settings.lateThreshold})`)}
+              {tr('متأخرون (حسب الوردية)', 'Late (by shift)')}
             </span>
             <ClockAlert className={`w-4 h-4 shrink-0 ${lateToday.length > 0 ? 'text-amber-400' : 'text-slate-500'}`} />
           </div>

@@ -65,12 +65,14 @@ export function timeToMinutes(hhmm: string): number {
 }
 
 export function computeLateMinutes(checkInTime: string, threshold: string): number {
-  const diff = timeToMinutes(checkInTime) - timeToMinutes(threshold);
+  let diff = timeToMinutes(checkInTime) - timeToMinutes(threshold);
+  if (diff < -720) diff += 1440;
   return diff > 0 ? diff : 0;
 }
 
 export function computeEarlyMinutes(checkInTime: string, threshold: string): number {
-  const diff = timeToMinutes(threshold) - timeToMinutes(checkInTime);
+  let diff = timeToMinutes(threshold) - timeToMinutes(checkInTime);
+  if (diff < -720) diff += 1440;
   return diff > 0 ? diff : 0;
 }
 

@@ -348,7 +348,7 @@ export function AdminTab({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block text-[11px] font-semibold text-slate-400 mb-1">بداية التأخير</label>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">وقت مرجعي احتياطي</label>
               <input
                 type="time"
                 required
@@ -408,15 +408,18 @@ export function AdminTab({
             />
           </div>
           <div>
-            <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-              قائمة الورديات (وردية في كل سطر — حتى 6)
+            <label className="block text-[11px] font-semibold text-sky-300 mb-1">
+              قائمة الورديات وأوقات البداية (وردية في كل سطر — حتى 6)
             </label>
             <textarea
               rows={4}
               value={shiftsText}
               onChange={(e) => setShiftsText(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-700 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white outline-none"
+              className="w-full bg-slate-950 border border-slate-700 focus:border-sky-400 rounded-xl px-3 py-2 text-xs text-white outline-none"
             />
+            <p className="text-[11px] text-slate-400 mt-1">
+              يُحتسب التأخير تلقائياً حسب وقت بداية كل وردية المكتوب داخل اسمها (مثال: الوردية الصباحية (07:00 - 15:00)) بدون موعد عام.
+            </p>
           </div>
         </div>
       </form>
